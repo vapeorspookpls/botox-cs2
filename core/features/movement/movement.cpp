@@ -5,6 +5,7 @@
 #include "../../config/variables.h"
 #include "../practice/practice.h"
 #include "leg_surf/leg_surf.h"
+#include "head_surf/head_lips.h"
 #include "texturebug/knobs.h"
 #include "../../utils/perf.h"
 
@@ -329,6 +330,8 @@ void Movement::Paint()
 
 	DrawRiseBug();
 	DrawHeadSurf();
+	if (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfLines)
+		HeadLips::DrawPixel();
 	DrawEdgeBug();
 	DrawAutoBounce();
 	DrawCornerStuck();

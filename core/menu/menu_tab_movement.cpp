@@ -373,6 +373,13 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "pixel surf keybind" );
 						ImGui::Keybind( "pixel surf key", &GET_VARIABLE( g_variables.m_mv_pixel_surf_key, key_bind_t ) );
 						leg_surf_knobs( "mvpsleg", GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float ), GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int ) );
+						ImGui::Checkbox( "lines##mvpslines", &GET_VARIABLE( g_variables.m_mv_pixel_surf_lines, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_lines, bool ) )
+						{
+							ImGui::Checkbox( "simple visuals##mvpssimple", &GET_VARIABLE( g_variables.m_mv_pixel_surf_simple, bool ) );
+							ImGui::SliderInt( "render distance##mvpsdist", &GET_VARIABLE( g_variables.m_mv_pixel_surf_distance, int ), 100, 2000, "%d u",
+							                  ImGuiSliderFlags_AlwaysClamp );
+						}
 						detection_sound_combo( "detection sound##pssound", GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
 							sound_file_combo( "sound file##pssndpath", GET_VARIABLE( g_variables.m_mv_pixel_surf_sound_file, std::string ) );

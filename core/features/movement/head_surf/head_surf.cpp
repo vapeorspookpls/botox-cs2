@@ -3331,7 +3331,8 @@ namespace
 		const uint32_t flags = Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0);
 		Vector3D mins, maxs;
 		PlayerHull(pawn, services, mins, maxs);
-		HeadLips::Update(Vector3D(origin[0], origin[1], origin[2]), (flags & FL_ONGROUND) != 0, maxs.z);
+		const bool head_work = Variables::Misc::HeadSurf || SurfGlueVars::Enabled;
+		HeadLips::Update(Vector3D(origin[0], origin[1], origin[2]), (flags & FL_ONGROUND) != 0, maxs.z, head_work);
 	}
 }
 
@@ -3368,7 +3369,7 @@ namespace MovementInternal
 		HeadSurfActive = false;
 		State.Active = false;
 
-		if (pCommand && (Variables::Misc::HeadSurf || SurfGlueVars::Enabled))
+		if (pCommand && (Variables::Misc::HeadSurf || SurfGlueVars::Enabled || (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfLines)))
 			ScanLips(pCommand);
 
 		// the search's time begins after the look around (it ended runs with "no time")

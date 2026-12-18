@@ -34,6 +34,8 @@ namespace HeadLips
 		int Pieces = 0;
 		std::vector<uint8_t> Standing;
 		std::vector<uint8_t> Ducked;
+		std::vector<uint8_t> LegStanding; // pixel surf hold at the feet (pixel surf lines)
+		std::vector<uint8_t> LegDucked;
 		uint64_t Since = 0;    // its first try, ms (0: none yet)
 		mutable std::vector<uint8_t> FloorStanding; // a floor under it that a jump goes from (Carries / No)
 		mutable std::vector<uint8_t> FloorDucked;
@@ -58,8 +60,8 @@ namespace HeadLips
 	};
 
 	// once a command: looks for walls and tries their lips. head: how high the head is over the ground (or was, where the player
-	// last stood).
-	void Update(const Vector3D& origin, bool onGround, float top);
+	// last stood). headWork: run the head surf lip tries / lines (false = pixel surf lines only).
+	void Update(const Vector3D& origin, bool onGround, float top, bool headWork = true);
 	void Reset();
 
 	// one piece tried now, as long as it takes (up to 180 traces): the hull's top carries on it (pixel finder)
@@ -96,6 +98,9 @@ namespace HeadLips
 	// the lines: where a head surf can be held, never lower than the head of the player standing where he last stood. Bright: a
 	// jump from there reaches it.
 	void Draw();
+
+	// pixel surf lines: the edges the leg surf holds at the feet (same wall scan, own test / budget / style)
+	void DrawPixel();
 }
 
 namespace head_continuation

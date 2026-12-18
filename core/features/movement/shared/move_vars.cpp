@@ -40,6 +40,9 @@ void MoveVars::Sync( )
 
 	PixelSurf = On( g_variables.m_mv_pixel_surf );
 	Bind( PixelSurfKey, g_variables.m_mv_pixel_surf_key );
+	PixelSurfLines    = On( g_variables.m_mv_pixel_surf_lines );
+	PixelSurfSimple   = On( g_variables.m_mv_pixel_surf_simple );
+	PixelSurfDistance = Int( g_variables.m_mv_pixel_surf_distance, 100, 2000 );
 
 	TextureBug = On( g_variables.m_mv_texture_bug );
 	Bind( TextureBugKey, g_variables.m_mv_texture_bug_key );

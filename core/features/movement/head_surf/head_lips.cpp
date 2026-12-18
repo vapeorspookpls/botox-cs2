@@ -1,5 +1,6 @@
 #include "head_lips.h"
 #include "hull_faces.h"
+#include "../leg_surf/leg_surf_internal.h"
 #include <cfloat>
 #include <unordered_map>
 #include "../../world/map_geo/resource_runtime.h"
@@ -178,9 +179,25 @@ namespace
 		return Variables::Misc::HeadSurfLines ? static_cast<float>(std::clamp(Variables::Misc::HeadSurfDistance, 100, 2000)) : 0.f;
 	}
 
+	// pixel surf lines: same wall scan, own toggle / slider (pixel surf feature + lines on)
+	bool PixelWanted()
+	{
+		return Variables::Misc::PixelSurf && Variables::Misc::PixelSurfLines;
+	}
+
+	float PixelDistance()
+	{
+		return PixelWanted() ? static_cast<float>(std::clamp(Variables::Misc::PixelSurfDistance, 100, 2000)) : 0.f;
+	}
+
+	float ScanDistance()
+	{
+		return (std::max)(Distance(), PixelDistance());
+	}
+
 	float CollectFlat()
 	{
-		return (std::max)(COLLECT_FLAT, Distance() + 160.f);
+		return (std::max)(COLLECT_FLAT, ScanDistance() + 160.f);
 	}
 
 	// the level lower edges of one triangle of the wall, and the top edges of a plain wall (face below, open above)
@@ -241,6 +258,8 @@ namespace
 			lip.Pieces = std::clamp(static_cast<int>(std::ceil(length / PIECE)), 1, 512);
 			lip.Standing.assign(lip.Pieces, Untested);
 			lip.Ducked.assign(lip.Pieces, Untested);
+			lip.LegStanding.assign(lip.Pieces, Untested);
+			lip.LegDucked.assign(lip.Pieces, Untested);
 			wall.Lips.push_back(lip);
 			wall.Tops += top;
 		}
@@ -256,6 +275,12 @@ namespace
 		head_continuation::stitch(tops);
 		wall.Tops = tops.size();
 		wall.Lips.insert(wall.Lips.end(), std::make_move_iterator(tops.begin()), std::make_move_iterator(tops.end()));
+		for (Lip& lip : wall.Lips)
+			if (static_cast<int>(lip.LegStanding.size()) != lip.Pieces || static_cast<int>(lip.LegDucked.size()) != lip.Pieces)
+			{
+				lip.LegStanding.assign(lip.Pieces, Untested);
+				lip.LegDucked.assign(lip.Pieces, Untested);
+			}
 		Recall(wall);
 	}
 
@@ -458,6 +483,8 @@ namespace
 						lip.Since = 0;
 						lip.Standing.assign(lip.Pieces, Untested);
 						lip.Ducked.assign(lip.Pieces, Untested);
+						lip.LegStanding.assign(lip.Pieces, Untested);
+						lip.LegDucked.assign(lip.Pieces, Untested);
 						lip.FloorStanding.clear();
 						lip.FloorDucked.clear();
 					}
@@ -959,6 +986,263 @@ namespace
 		Walls.push_back(std::move(wall));
 		++WallsVersion;
 	}
+
+	// ---- pixel surf lines ----
+	//
+	// Same walls / level edges as the head surf lips, tested for the leg surf: a falling hull beside the wall
+	// (the pixel finder's fall recipes) must get its vz bumped by the edge and stay on its height for the tick.
+	// Budgeted / cached per lip piece like the head lip tries, so the passive scan never costs a frame.
+
+	constexpr double PIXEL_TEST_BUDGET_MS = 0.25;
+	constexpr double PIXEL_LINE_BUDGET_MS = 0.3;
+	constexpr int LEAST_PIXEL_PIECES = 1;
+	constexpr float PIXEL_BELOW = 16.f;
+
+	struct PixelFall
+	{
+		float Vz, Part, Gap;
+		int Way;
+	};
+	constexpr PixelFall k_pixel_falls[] = {
+		{ -150.f, 0.5f, 0.03125f, 1 },  { -200.f, 0.4f, 0.0259f, -1 },  { -260.f, 0.3f, 0.03125f, -1 },
+		{ -120.f, 0.7f, 0.0259f, 1 },   { -60.f, 0.7f, 0.03125f, 1 },   { -280.f, 0.6f, 0.0265f, -1 },
+		{ -100.f, 0.25f, 0.03125f, -1 }, { -230.f, 0.8f, 0.0253f, 1 },  { -60.f, 0.4f, 0.0262f, -1 },
+	};
+	constexpr int k_pixel_stand_order[] = { 8, 3, 4, 1, 6, 7 };
+	constexpr int k_pixel_duck_order[]  = { 8, 3, 0, 2, 5, 4 };
+	constexpr int k_pixel_order_count   = 6;
+
+	struct PixelRound
+	{
+		bool Active = false;
+		size_t Version = 0, Wall = 0, Lip = 0;
+		int Piece = 0;
+		std::vector<uint8_t> Kinds;
+		std::vector<Line> Lines;
+		size_t Carrying = 0;
+	};
+	PixelRound PixelBuilding;
+	std::vector<Line> PixelDrawn;
+	std::vector<Pending> PixelQueue;
+	uint32_t PixelQueueVersion = 0;
+	ULONGLONG PixelQueueTime = 0;
+	ULONGLONG PixelLinesTime = 0;
+	bool PixelDirty = false;
+
+	std::vector<uint8_t>& PixelStates(Lip& lip, bool ducked) { return ducked ? lip.LegDucked : lip.LegStanding; }
+	const std::vector<uint8_t>& PixelStates(const Lip& lip, bool ducked) { return ducked ? lip.LegDucked : lip.LegStanding; }
+
+	void BuildPixelQueue(const Vector3D& origin)
+	{
+		PixelQueue.clear();
+		PixelQueueVersion = WallsVersion;
+		PixelQueueTime = GetTickCount64();
+		const float reach = PixelDistance();
+		if (reach <= 0.f)
+			return;
+		for (size_t w = 0; w < Walls.size(); ++w)
+			for (size_t l = 0; l < Walls[w].Lips.size(); ++l)
+			{
+				const Lip& lip = Walls[w].Lips[l];
+				if (std::fabs(lip.Lean) > 0.001f || !HaveGround || lip.A.z < GroundZ - PIXEL_BELOW || lip.A.z > GroundZ + DRAW_ABOVE)
+					continue;
+				for (int ducked = 0; ducked < 2; ++ducked)
+				{
+					const std::vector<uint8_t>& states = PixelStates(lip, ducked != 0);
+					if (static_cast<int>(states.size()) != lip.Pieces)
+						continue;
+					for (int piece = 0; piece < lip.Pieces; ++piece)
+					{
+						if (states[piece] != Untested)
+							continue;
+						const Vector3D point = Add(lip.A, lip.Dir, (static_cast<float>(piece) + 0.5f) * PIECE);
+						const float dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
+						const float d = dx * dx + dy * dy + dz * dz;
+						if (d > reach * reach)
+							continue;
+						Pending pending;
+						pending.Distance = d + (ducked ? 64.f * 64.f : 0.f);
+						pending.Wall = static_cast<int>(w);
+						pending.Lip = static_cast<int>(l);
+						pending.Piece = piece;
+						pending.Ducked = ducked != 0;
+						PixelQueue.push_back(pending);
+					}
+				}
+			}
+		if (PixelQueue.size() > MAX_QUEUE)
+		{
+			std::nth_element(PixelQueue.begin(), PixelQueue.begin() + MAX_QUEUE, PixelQueue.end(), [](const Pending& a, const Pending& b) { return a.Distance < b.Distance; });
+			PixelQueue.resize(MAX_QUEUE);
+		}
+		std::sort(PixelQueue.begin(), PixelQueue.end(), [](const Pending& a, const Pending& b) { return a.Distance > b.Distance; });
+	}
+
+	uint8_t TryPixelPiece(const Lip& lip, int piece, bool ducked, LegSurf::World& w, double until)
+	{
+		if (std::fabs(lip.Lean) > 0.001f)
+			return No;
+		const float line_z = lip.A.z;
+		const float at = std::clamp((static_cast<float>(piece) + 0.5f) * PIECE, 0.5f, (std::max)(lip.Length - 0.5f, 0.5f));
+		const float gravity_tick = w.Rules.Gravity * LegSurf::TICK;
+		const int* const order = ducked ? k_pixel_duck_order : k_pixel_stand_order;
+		const float top = ducked ? DUCK_TOP : STAND_TOP;
+		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, top);
+		for (int i = 0; i < k_pixel_order_count; ++i)
+		{
+			if (Milliseconds() >= until)
+				return Untested;
+			const PixelFall& f = k_pixel_falls[order[i]];
+			LegSurf::Body b;
+			b.P.Origin = Beside(lip, at, f.Gap);
+			b.P.Origin.z = line_z + (0.5f * gravity_tick - f.Vz) * LegSurf::TICK + (1.5f * gravity_tick - f.Vz) * LegSurf::TICK * f.Part;
+			b.P.Velocity = LegSurf::NetVelocity(w, Vector3D(lip.Dir.x * (200.f * static_cast<float>(f.Way)), lip.Dir.y * (200.f * static_cast<float>(f.Way)), f.Vz));
+			b.P.Friction = f.Vz > 0.f && f.Vz <= 140.f ? 0.25f : 1.f;
+			b.P.Ducked = ducked;
+			b.P.OnGround = false;
+			b.Ok = true;
+			b.Walk = true;
+			b.Tick = 1000;
+			b.Held = ducked ? IN_DUCK : 0;
+			b.ViewYaw = std::atan2(-lip.Normal.y, -lip.Normal.x) * 57.2957795f;
+			CGameTrace trace{};
+			if (!LegSurf::TraceHull(w, b.P.Origin, b.P.Origin, mins, maxs, trace) || StartSolid(trace))
+				continue;
+			LegSurf::Plan empty{};
+			int held = 0;
+			for (int tick = 0; tick < 6; ++tick)
+			{
+				if (Milliseconds() >= until)
+					return Untested;
+				LegSurf::Body end;
+				const LegSurf::TickRec t = LegSurf::SimPlan(w, b, empty, &end);
+				if (!t.Ok || t.Ended || t.Origin.z < line_z - 0.5f)
+					break;
+				held = t.Vz > -9.5f && t.Vz <= LegSurf::RISE_VZ && std::fabs(t.Origin.z - line_z) < 0.5f ? held + 1 : 0;
+				if (held >= 3)
+					return Carries;
+				b = end;
+			}
+		}
+		return No;
+	}
+
+	void TestPixels(const Vector3D& origin)
+	{
+		if (!PixelWanted())
+			return;
+		const ULONGLONG now = GetTickCount64();
+		const ULONGLONG age = now - PixelQueueTime;
+		const bool rebuild = (PixelQueueVersion != WallsVersion && age > 250) || (PixelQueue.empty() && age > 800) || age > 800;
+		if (rebuild)
+			BuildPixelQueue(origin);
+		if (PixelQueue.empty())
+			return;
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+		const uintptr_t services = pawn ? TrickCore::Read<uintptr_t>(pawn, TrickCore::Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
+		if (!services)
+			return;
+		LegSurf::World w;
+		if (!LegSurf::BuildWorld(pawn, services, w))
+			return;
+		w.Times = LegSurf::GameTimes{};
+		w.AccelMult = 1.f;
+		const double until = Milliseconds() + PIXEL_TEST_BUDGET_MS;
+		while (!PixelQueue.empty() && Milliseconds() < until)
+		{
+			const Pending pending = PixelQueue.back();
+			PixelQueue.pop_back();
+			if (pending.Wall < 0 || static_cast<size_t>(pending.Wall) >= Walls.size() || pending.Lip < 0 ||
+				static_cast<size_t>(pending.Lip) >= Walls[pending.Wall].Lips.size())
+				continue;
+			Lip& lip = Walls[pending.Wall].Lips[pending.Lip];
+			std::vector<uint8_t>& states = PixelStates(lip, pending.Ducked);
+			if (pending.Piece < 0 || static_cast<size_t>(pending.Piece) >= states.size() || pending.Piece >= lip.Pieces || states[pending.Piece] != Untested)
+				continue;
+			const uint8_t result = TryPixelPiece(lip, pending.Piece, pending.Ducked, w, until);
+			if (result == Untested)
+			{
+				PixelQueue.push_back(pending);
+				break;
+			}
+			states[pending.Piece] = result;
+			if (result == Carries)
+				PixelDirty = true;
+		}
+	}
+
+	bool BuildPixelLines(const Vector3D& origin, bool duckedNow)
+	{
+		if (!PixelWanted())
+			return false;
+		const Vector3D eye(origin.x, origin.y, origin.z + 62.f);
+		const double until = Milliseconds() + PIXEL_LINE_BUDGET_MS;
+		if (!PixelBuilding.Active || PixelBuilding.Version != static_cast<size_t>(WallsVersion))
+		{
+			PixelBuilding = PixelRound{};
+			PixelBuilding.Active = true;
+			PixelBuilding.Version = static_cast<size_t>(WallsVersion);
+		}
+		std::vector<Line>& lines = PixelBuilding.Lines;
+		size_t& carrying = PixelBuilding.Carrying;
+		const float reach = PixelDistance();
+		for (; PixelBuilding.Wall < Walls.size(); ++PixelBuilding.Wall, PixelBuilding.Lip = 0)
+		{
+			const Wall& wall = Walls[PixelBuilding.Wall];
+			for (; PixelBuilding.Lip < wall.Lips.size(); ++PixelBuilding.Lip, PixelBuilding.Piece = 0)
+			{
+				const Lip& lip = wall.Lips[PixelBuilding.Lip];
+				if (std::fabs(lip.Lean) > 0.001f || !HaveGround || lip.A.z < GroundZ - PIXEL_BELOW || lip.A.z > GroundZ + DRAW_ABOVE)
+					continue;
+				const auto kind = [&](int piece) -> int
+					{
+						const float at = (std::min)((static_cast<float>(piece) + 0.5f) * PIECE, lip.Length);
+						for (int ducked = 0; ducked < (duckedNow ? 2 : 1); ++ducked)
+						{
+							const std::vector<uint8_t>& states = PixelStates(lip, ducked != 0);
+							if (static_cast<int>(states.size()) != lip.Pieces || states[piece] != Carries)
+								continue;
+							const Vector3D place = Add(Add(lip.A, lip.Dir, at), lip.Normal, 0.3f);
+							if (Length(Sub(place, origin)) > reach)
+								return 0;
+							if (SeenFrom(eye, place, 1.5f))
+								return ducked + 1;
+						}
+						return 0;
+					};
+				std::vector<uint8_t>& kinds = PixelBuilding.Kinds;
+				if (PixelBuilding.Piece == 0)
+					kinds.assign(lip.Pieces, 0);
+				for (; PixelBuilding.Piece < lip.Pieces; ++PixelBuilding.Piece)
+				{
+					if (Milliseconds() > until)
+						return false;
+					kinds[PixelBuilding.Piece] = static_cast<uint8_t>(kind(PixelBuilding.Piece));
+				}
+				for (int piece = 0; piece < lip.Pieces;)
+				{
+					const int what = kinds[piece];
+					const int first = piece;
+					while (piece < lip.Pieces && kinds[piece] == what)
+						++piece;
+					if (!what || piece - first < LEAST_PIXEL_PIECES)
+						continue;
+					++carrying;
+					Line line;
+					line.From = Add(Add(lip.A, lip.Dir, static_cast<float>(first) * PIECE), lip.Normal, 0.3f);
+					line.To = Add(Add(lip.A, lip.Dir, (std::min)(static_cast<float>(piece) * PIECE, lip.Length)), lip.Normal, 0.3f);
+					line.Ducked = what == 2;
+					lines.push_back(line);
+				}
+			}
+		}
+		AcquireSRWLockExclusive(&LinesLock);
+		PixelDrawn.swap(lines);
+		ReleaseSRWLockExclusive(&LinesLock);
+		PixelBuilding = PixelRound{};
+		PixelDirty = false;
+		return true;
+	}
 }
 
 namespace HeadLips
@@ -1012,7 +1296,11 @@ namespace HeadLips
 		HaveGround = false;
 		AcquireSRWLockExclusive(&LinesLock);
 		Drawn.clear();
+		PixelDrawn.clear();
 		ReleaseSRWLockExclusive(&LinesLock);
+		PixelBuilding = PixelRound{};
+		PixelQueue.clear();
+		PixelDirty = false;
 	}
 
 
@@ -1027,7 +1315,7 @@ namespace HeadLips
 		Note(hit, start, end, HALF_WIDTH, origin);
 	}
 
-	void Update(const Vector3D& origin, bool onGround, float top)
+	void Update(const Vector3D& origin, bool onGround, float top, bool headWork)
 	{
 		if (!Finite(origin))
 			return;
@@ -1061,7 +1349,7 @@ namespace HeadLips
 		{
 			const float angle = static_cast<float>(ScanStep % 32) * 11.25f * DEG_TO_RAD;
 			const Vector3D start(origin.x, origin.y, origin.z + height);
-			const float far_ = (std::max)(SCAN_REACH, Distance());
+			const float far_ = (std::max)(SCAN_REACH, ScanDistance());
 			const Vector3D end(start.x + cosf(angle) * far_, start.y + sinf(angle) * far_, start.z);
 
 			CGameTrace trace{};
@@ -1075,11 +1363,21 @@ namespace HeadLips
 			std::fabs(origin.z - HullAt.z) >= HULL_RECOLLECT;
 		CollectHulls(origin);
 		const double collected = Milliseconds();
-		TestLips(origin);
+		if (headWork)
+			TestLips(origin);
 		const double tested = Milliseconds();
 
-		if (Variables::Misc::HeadSurfLines && (Building.Active || now - LinesTime > 100) && BuildLines(origin, top < 63.f))
+		if (headWork && Variables::Misc::HeadSurfLines && (Building.Active || now - LinesTime > 100) && BuildLines(origin, top < 63.f))
 			LinesTime = now;
+		if (PixelWanted())
+		{
+			TestPixels(origin);
+			if (PixelBuilding.Active || PixelDirty || now - PixelLinesTime > 100)
+			{
+				if (BuildPixelLines(origin, top < 63.f))
+					PixelLinesTime = now;
+			}
+		}
 		const double done = Milliseconds();
 		static ULONGLONG told = 0;
 		if (done - began > 1.5 && now - told > 250)
@@ -1259,6 +1557,37 @@ namespace HeadLips
 			Colors color = simple ? Colors(255, 255, 255, 255) : line.Ducked ? Colors(90, 170, 255, 255) : Colors(91, 214, 128, 255);
 
 			// in short pieces: one that leaves the screen does not take the rest with it
+			const Vector3D delta = Sub(line.To, line.From);
+			const float length = Length(delta);
+			if (length < 0.1f)
+				continue;
+
+			const int pieces = std::clamp(static_cast<int>(length / 16.f) + 1, 1, 64);
+			for (int i = 0; i < pieces; ++i)
+			{
+				const Vector3D a = Add(line.From, delta, static_cast<float>(i) / static_cast<float>(pieces));
+				const Vector3D b = Add(line.From, delta, static_cast<float>(i + 1) / static_cast<float>(pieces));
+				if (simple)
+					DrawPlainLine(a, b, color, 1.5f);
+				else
+					DrawWorldLine(a, b, color, 3.f);
+			}
+		}
+	}
+
+	void DrawPixel()
+	{
+		if (!Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfLines)
+			return;
+		std::vector<Line> lines;
+		AcquireSRWLockShared(&LinesLock);
+		lines = PixelDrawn;
+		ReleaseSRWLockShared(&LinesLock);
+
+		const bool simple = Variables::Misc::PixelSurfSimple;
+		for (const Line& line : lines)
+		{
+			const Colors color = simple ? Colors(255, 255, 255, 255) : line.Ducked ? Colors(90, 170, 255, 255) : Colors(91, 214, 128, 255);
 			const Vector3D delta = Sub(line.To, line.From);
 			const float length = Length(delta);
 			if (length < 0.1f)

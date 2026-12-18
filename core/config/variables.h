@@ -2089,6 +2089,10 @@ namespace n_variables
 		ADD_VARIABLE( int, m_watermark_nonagon_y, -1 );
 		ADD_VARIABLE( bool, m_spectators_list_free_pos, false );
 		ADD_VARIABLE( bool, m_spectators_velocity_avatars, true );
+		/* appended 12-18 (fork): pixel surf lines (edges the leg surf holds at the feet, same idea as head surf lines) */
+		ADD_VARIABLE( bool, m_mv_pixel_surf_lines, true );
+		ADD_VARIABLE( bool, m_mv_pixel_surf_simple, false );
+		ADD_VARIABLE( int, m_mv_pixel_surf_distance, 500 );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

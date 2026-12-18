@@ -26,6 +26,9 @@ namespace Variables::Misc
 
 	inline bool PixelSurf = false;
 	inline Keybind PixelSurfKey;
+	inline bool PixelSurfLines = true;    // pixel surf lines (leg surf edges, drawn like head surf lines)
+	inline bool PixelSurfSimple = false;  // plain white lines without outline
+	inline int PixelSurfDistance = 500;   // render / scan distance (100 .. 2000)
 
 	inline bool TextureBug = false;
 	inline Keybind TextureBugKey;
