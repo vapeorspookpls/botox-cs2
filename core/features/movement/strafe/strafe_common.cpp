@@ -21,6 +21,16 @@ namespace MovementInternal
 		DropRecorded(pCommand, MOVE_KEYS & ~keep, false);
 	}
 
+	uint64_t KeyToward(float worldYaw, float viewYaw)
+	{
+		const float relative = NormalizeYaw(worldYaw - viewYaw);
+		if (std::fabsf(relative) <= 45.f)
+			return IN_FORWARD;
+		if (std::fabsf(relative) >= 135.f)
+			return IN_BACK;
+		return relative > 0.f ? IN_MOVELEFT : IN_MOVERIGHT;
+	}
+
 	float MouseTurn(uint32_t command, float yaw)
 	{
 		static uint32_t lastCommand = 0;

@@ -419,7 +419,6 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_aimbot_rcs_only_with_aimbot, true );
 		ADD_VARIABLE( bool, m_aimbot_autoshoot, false );
 		ADD_VARIABLE( bool, m_aimbot_autoscope, false );
-		ADD_VARIABLE( bool, m_aimbot_nospread, false );
 		ADD_VARIABLE( bool, m_aimbot_teammates, false );
 		ADD_VARIABLE( bool, m_aimbot_vis_check, true );
 		ADD_VARIABLE( bool, m_aimbot_autowall, false );
@@ -809,6 +808,10 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_remove_smoke, false );
 		ADD_VARIABLE( bool, m_remove_flash, false );
 		ADD_VARIABLE( float, m_remove_flash_opacity, 0.f );
+		ADD_VARIABLE( bool, m_blind_wire_smoke, false );
+		ADD_VARIABLE( c_color, m_blind_wire_smoke_color, c_color( 90, 180, 255, 255 ) );
+		ADD_VARIABLE( bool, m_blind_wire_flash, false );
+		ADD_VARIABLE( c_color, m_blind_wire_flash_color, c_color( 20, 70, 190, 255 ) );
 
 		ADD_VARIABLE( bool, m_bullet_tracers, false );
 		ADD_VARIABLE( bool, m_bullet_tracers_local, true );
@@ -1000,6 +1003,9 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_jump_bug_crouching, true );
 		ADD_VARIABLE( bool, m_mv_long_jump, false );
 		ADD_VARIABLE( key_bind_t, m_mv_long_jump_key, key_bind_t( 0, 0 ) );
+		ADD_VARIABLE( bool, m_mv_long_jump_adaptive, false );
+		ADD_VARIABLE_VECTOR( bool, 3, m_mv_long_jump_adaptive_stop, true );
+		ADD_VARIABLE( float, m_mv_long_jump_adaptive_time, 0.3f );
 		ADD_VARIABLE( bool, m_mv_long_jump_edge_jump, false );
 		ADD_VARIABLE( bool, m_mv_long_jump_edge_jump_ladder, false );
 		ADD_VARIABLE( bool, m_mv_mini_jump, false );
@@ -1471,13 +1477,14 @@ namespace n_variables
 		ADD_VARIABLE( int, m_spectators_airplane_title_case, 0 );
 		ADD_VARIABLE( bool, m_spectators_bhopcheat_mode, false );
 		ADD_VARIABLE( bool, m_scaleform, false );
-		/* m_scaleform_* below unused since the 12-06 scaleform-hud-cs2 port ( kept so config indexes stay put ), except bg_opacity */
+		/* m_scaleform_* below unused since the 12-06 scaleform-hud-cs2 port ( kept so config indexes stay put ), except bg_opacity, hud_scale */
 		ADD_VARIABLE( int, m_scaleform_style, 0 );
 		ADD_VARIABLE_VECTOR( bool, 10, m_scaleform_hud_elements, true );
 		ADD_VARIABLE_VECTOR( bool, 6, m_scaleform_other_elements, false );
 		ADD_VARIABLE_VECTOR( bool, 4, m_scaleform_removals, false );
 		ADD_VARIABLE( int, m_scaleform_win_panel_style, 0 );
 		ADD_VARIABLE( float, m_scaleform_bg_opacity, 1.f );
+		ADD_VARIABLE( float, m_scaleform_hud_scale, 0.85f ); /* csgo hud_scaling: 0.5 .. 0.95, 0.85 = 1x */
 		ADD_VARIABLE( bool, m_scaleform_rarity_names, true );
 		ADD_VARIABLE( bool, m_scaleform_kf_hide_assist, false );
 		ADD_VARIABLE( bool, m_scaleform_kf_clear_round, false );

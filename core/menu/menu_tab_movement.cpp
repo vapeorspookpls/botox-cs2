@@ -61,6 +61,14 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "long jump keybind" );
 						ImGui::Keybind( "long jump key", &GET_VARIABLE( g_variables.m_mv_long_jump_key, key_bind_t ) );
+						ImGui::Checkbox( "adaptive key cancelling", &GET_VARIABLE( g_variables.m_mv_long_jump_adaptive, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_long_jump_adaptive, bool ) ) {
+							auto& stop = GET_VARIABLE( g_variables.m_mv_long_jump_adaptive_stop, std::vector< bool > );
+							ImGui::MultiCombo( "stop cancelling when##mvljadstop", stop, { "let go", "landed", "time passes" }, stop.size( ) );
+							if ( stop.size( ) > 2 && stop[ 2 ] )
+								ImGui::SliderFloat( "time after jump##mvljadtime", &GET_VARIABLE( g_variables.m_mv_long_jump_adaptive_time, float ), 0.02f,
+								                    1.f, "%.2f s" );
+						}
 						ImGui::Checkbox( "edge jump##mvljej", &GET_VARIABLE( g_variables.m_mv_long_jump_edge_jump, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_long_jump_edge_jump, bool ) )
 							ImGui::Checkbox( "on ladders##mvljejladder", &GET_VARIABLE( g_variables.m_mv_long_jump_edge_jump_ladder, bool ) );

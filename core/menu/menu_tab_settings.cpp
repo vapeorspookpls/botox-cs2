@@ -1448,7 +1448,6 @@ void n_menu::impl_t::tab_aimbot( )
 				                    "%.2f" );
 			}
 		}
-		ImGui::Checkbox( "nospread (seed)", &GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) );
 		ImGui::Checkbox( "auto shoot", &GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) );
 		ImGui::Checkbox( "auto scope", &GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) );
 		ImGui::Checkbox( "visibility check", &GET_VARIABLE( g_variables.m_aimbot_vis_check, bool ) );

@@ -3148,7 +3148,7 @@ namespace
 			if (!result.Ok)
 				continue;
 
-			if (result.Landed)
+			if (result.Landed || head_policy::jumped(plane.Kind == 1, search.Velocity.z, result.Velocity.z))
 			{
 				++landed;
 				continue;

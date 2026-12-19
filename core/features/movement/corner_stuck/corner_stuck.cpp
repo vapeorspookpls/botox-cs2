@@ -1,6 +1,6 @@
 // Corner stuck (12-14, was wall stuck): bind held in the air near a wall's outer corner, or inside one whose walls meet at ~100 .. 145 deg
 // (12-16, InnerHolds; square ones cannot hold) -> like a texture bug: a press locks the hull
-// on the corner (the game's own move zeroes every tick, corner_stuck_search.h), or one press kept up to 8 ticks ends in the lock, or
+// on the corner (the game's own move zeroes every tick, corner_stuck_search.h), or one press ends this tick where a lock follows, or
 // the steer / magnet brings the hull's edge onto the corner's. Then the lock holds while the bind is held. Runs before the rides
 // (only fireman-first goes earlier), before auto bounce / jumps / strafes. The plan goes out silent (yaw on the first sub-tick step)
 // and the cmd's tick is run once through the game's movement. Corners the game held the hull at are kept as spots (drawn).

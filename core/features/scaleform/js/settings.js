@@ -252,7 +252,7 @@ var ApplySettings = function (why) {
 				+ ', op ' + s.opacity + ', crit ' + p.BHasClass('ha-critical') + '}';
 		};
 		var roots = 0;
-		for (var kid of contextPanel.Children())
+		for (var kid of (SfScaleHost || contextPanel).Children())
 			if (kid.id === 'HA')
 				++roots;
 		$.Msg('[f_sf] plates ' + why + ' alpha ' + alpha + ' SfBgAlpha ' + (typeof SfBgAlpha) + ' failed ' + failed
@@ -295,6 +295,10 @@ var SettingsGeneration = (typeof SettingsGeneration === 'undefined' ? 0 : Settin
 var SettingsTick = function (generation, why) {
 	if (generation !== SettingsGeneration)
 		return;
+	try {
+		SfScaleApply();
+	} catch (error) {
+	}
 	try {
 		ApplySettings(why);
 	} catch (error) {

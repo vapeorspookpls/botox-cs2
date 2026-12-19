@@ -1,4 +1,5 @@
 #include "jump_common.h"
+#include "key_cancel.h"
 
 namespace
 {
@@ -26,6 +27,9 @@ namespace
 	uint32_t LongDuck = 0;
 	uint32_t MiniDuck = 0;
 
+	uint64_t CancelKey = 0; // 0 = not picked yet
+	float CancelLastVz = 0.f;
+
 	// a duck pressed at the jump's moment, run before the jump (the game runs steps of one moment in their order: ducked
 	// first = a ducked jump). Ours: the duck goes before our jump steps; your +jump: the game's jump steps out, the duck,
 	// then the jump pressed again at the same moment
@@ -50,6 +54,7 @@ namespace MovementInternal
 	using namespace Jump;
 
 	uint32_t LongJumpCommand = 0;
+	bool LongJumpCancels = false;
 
 	// the duck long / mini jump keep after their jump: before the bhop, so its landing runs with the hull it will have
 	void JumpDuckHold(CUserCmd* pCommand, const PreState& pre)
@@ -148,12 +153,62 @@ namespace MovementInternal
 
 		LongDuck = command;
 		LongJumpCommand = command;
+		LongJumpCancels = GET_VARIABLE(g_variables.m_mv_long_jump_adaptive, bool);
+		CancelKey = 0;
 
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 500))
 			MESSAGE_INFO("[jump] long jump: cmd %u, %s jump at %.4f -> duck pressed there%s, held through cmd %u", command, source, when,
 				(pre.Buttons & IN_DUCK) ? " (yours already)" : "", command + 1);
 		CheckDuckJump(pCommand, "long jump", when);
+	}
+
+	// ponytail: starts the cmd after the jump, the jump cmd's rest keeps the key (cutting it at 0 costs ground speed before the jump)
+	void LongJumpKeyCancel(CUserCmd* pCommand, const PreState& pre)
+	{
+		if (!LongJumpCancels)
+			return;
+
+		if (!GET_VARIABLE(g_variables.m_mv_long_jump, bool) || !GET_VARIABLE(g_variables.m_mv_long_jump_adaptive, bool))
+		{
+			LongJumpCancels = false;
+			return;
+		}
+
+		const uint32_t command = pCommand->CommandNumber;
+		const uint32_t since = command - LongJumpCommand;
+		if (!CancelKey)
+		{
+			// still on the ground = the jump did not run
+			if (pre.OnGround || Speed2D(pre.Velocity) <= 1.f)
+			{
+				LongJumpCancels = false;
+				return;
+			}
+
+			CancelKey = KeyToward(std::atan2f(pre.Velocity.y, pre.Velocity.x) * RAD_TO_DEG, pre.ViewAngles.y);
+			CancelLastVz = pre.Velocity.z;
+			MESSAGE_INFO("[jump] long jump: cmd %u cancels key 0x%llx", command, static_cast<unsigned long long>(CancelKey));
+		}
+
+		const auto& stop = GET_VARIABLE(g_variables.m_mv_long_jump_adaptive_stop, std::vector<bool>);
+		const auto ticked = [&stop](size_t i) { return stop.size() > i && stop[i]; };
+		const uint32_t maxSince = static_cast<uint32_t>(std::lroundf(GET_VARIABLE(g_variables.m_mv_long_jump_adaptive_time, float) / TICK_INTERVAL));
+
+		const char* why = GET_VARIABLE(g_variables.m_mv_air_strafe, bool) && BindActive(g_variables.m_mv_air_strafe_key) ? "air strafe"
+			: CancelStop(ticked(0), ticked(1), ticked(2), (pre.Buttons & CancelKey) != 0, pre.OnGround, CancelLastVz, pre.Velocity.z, since, maxSince);
+		CancelLastVz = pre.Velocity.z;
+		if (why)
+		{
+			LongJumpCancels = false;
+			MESSAGE_INFO("[jump] long jump: cmd %u key cancel ends (%s) after %u cmds", command, why, since);
+			return;
+		}
+
+		// what snap tap / null strafes left
+		const uint64_t keys = pCommand->ButtonState.Value & pre.Buttons & MOVE_KEYS;
+		if ((keys & CancelKey) && !OtherOwnsTick())
+			KeepMoveKeys(pCommand, pre, keys & ~CancelKey);
 	}
 
 	// duck tapped at the jump's moment, let go 0.01 of a tick later

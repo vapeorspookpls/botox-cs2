@@ -13,7 +13,6 @@ namespace CornerStuck
 {
 	constexpr int YAWS = 61;          // the press yaws tried: "toward the corner" -90 .. +90 every 3 deg (GLUE_NEAR; further out: all round)
 	constexpr float YAW_STEP = 3.f;
-	constexpr int COMMIT_TICKS = 4;   // a commit keeps one press at most this many ticks before the hold (8: the live budget starved)
 	// where in the pocket the hull holds, 1/256 u: { gap to one face, past that face's end (- = still over it) }. Lab map 12-15, 2700 falling
 	// ticks: these spots hold at 30-80 % of heights, edge on edge (0, 0) at ~0; 98 % of ticks have a holding spot somewhere
 	constexpr float AIMS[][2] = { { 3.f, -1.5f }, { 5.f, -1.f }, { 1.5f, -0.5f }, { 3.f, -4.f }, { 2.f, -2.5f } };
@@ -28,7 +27,10 @@ namespace CornerStuck
 	constexpr float AIMS_INNER[][2] = { { 6.f, 6.f }, { 8.f, 8.f }, { 6.f, 9.f }, { 7.f, 7.f }, { 9.f, 9.f } };
 	constexpr float SNAP = 4.f;       // magnet: hull edge this close to the corner edge -> small steps onto the pocket
 	constexpr int LOOKS = 64;         // ends a tick that get the hold fan
-	constexpr int LOOK_STRIDE = 2;
+	constexpr int DIGS = 3;           // short holds a cmd whose surroundings are searched for a lasting one
+	constexpr int DIG_PLACES = 12;
+	constexpr int NEAR_YAWS = 12;     // presses this many degrees each side of one that held, 1 deg apart
+	constexpr float SHORT_FALL = 35.f;    // a hold that will not last is taken only when falling faster than this
 	constexpr int LAST = 4;           // a lock that goes on this many ticks from rest (any yaw each tick) nearly always stays
 	constexpr int CELL_STEP = 2;      // 1/256 u: the places in the pocket a press is solved for besides AIMS, -8 .. 12 off each face
 	constexpr int HOLD_DEPTH = 8;     // hold pick: ticks the same press must keep holding to end the search (deepest wins)
@@ -128,8 +130,8 @@ namespace CornerStuck
 	bool FindCorners(const LegSurf::World& w, const LegSurf::Body& b, float reach, std::vector<Corner>& out, int& edgesRead);
 
 	// the press that holds the hull where it is, the one that keeps holding the most ticks (last cmd's press or one within 6 deg of it, else
-	// the fan's holding yaws, else a 1 deg fan; hull's edge on the corner's, TOUCH), else a commit: the press that ends soonest (1..COMMIT_TICKS
-	// ticks) where a hold follows, the ones solved for AIMS first, else within snapRange (riseRange while rising, if wider; steer option: + the
+	// the fan's holding yaws, else a 1 deg fan; hull's edge on the corner's, TOUCH), else a commit: the press that ends this tick
+	// where a hold follows (a lasting one; falling fast a short one too), the ones nearest AIMS first, else within snapRange (riseRange while rising, if wider; steer option: + the
 	// closing speed's stop distance; the corner of the last cmd: KEEP_RANGE) the press that brings the hull nearest AIMS / whose full-brake stop point is nearest the corner. False: none (the cmd stays
 	// the user's: no steering). untilMs: AirModel::Clock() deadline, 0 = none. riseRange 0 = snapRange always (no steer option)
 	bool Search(const LegSurf::World& w, const LegSurf::Body& b, const Corner& c, const Hint& hint, float snapRange, double untilMs, Found& out,

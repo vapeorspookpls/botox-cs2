@@ -2,6 +2,7 @@
 #include "resource_runtime.h"
 #include "geometry_view.h"
 #include "../world_internal.h"
+#include "../../screen/blind_wire.h"
 #include "../../movement/shared/move_vars.h"
 
 #include <algorithm>
@@ -185,6 +186,7 @@ namespace n_vp_mapgeo
 		g_build_info.clear( );
 		if ( g_ctx.m_unloading ) {
 			UpdateResourceRuntime( "", false );
+			n_blind_wire::update( nullptr );
 			publish( );
 			return;
 		}
@@ -197,11 +199,12 @@ namespace n_vp_mapgeo
 			if ( const char* name = Interfaces::pEngineClient->GetLevelNameShort( ); name && *name )
 				on_level_init( name );
 		/* head surf reads the hull lips ( props, pipes, beams ), corner stuck its corners from the same decoded world_physics */
-		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf || GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ), enabled );
+		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf || GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ) || n_blind_wire::enabled( ), enabled );
 
 		const auto snapshot = ResourceSnapshotNow( );
 		if ( snapshot )
 			log_status( *snapshot );
+		n_blind_wire::update( snapshot ? snapshot->prepared : nullptr );
 		std::array< float, 16 > camera{ };
 		Vec3 eye{ };
 		if ( enabled && snapshot && camera_matrix( camera ) && camera_eye( camera, eye ) )

@@ -1,3 +1,4 @@
+#include "blind_wire.h"
 #include "draw_hook.h"
 #include "fx.h"
 #include "motion_blur_math.h"
@@ -74,7 +75,10 @@ namespace
 	int g_registered = 0; /* game thread: 0 not tried, 1 on, -1 failed */
 	void* g_service  = nullptr;
 
-	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ); }
+	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ) || n_blind_wire::wanted( ); }
+
+	/* blind wire: callback + hook in place before the first flash, its frames only cost something while blind */
+	bool armed( ) { return wanted( ) || n_blind_wire::enabled( ); }
 
 	/* render thread */
 	bool g_done = false, g_flipped = false;
@@ -190,8 +194,12 @@ namespace
 		n_motion_blur::set_view_proj( g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
 		if ( n_motion_blur::wanted( ) && n_motion_blur::run( frame ) )
 			++g_drawn;
-		n_scene_depth::own( false );
 		n_fx::gpu_mark( "motion blur" );
+		/* after the blur: lines stay sharp, blur history never sees them */
+		if ( n_blind_wire::wanted( ) )
+			n_blind_wire::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+		n_scene_depth::own( false );
+		n_fx::gpu_mark( "blind wire" );
 		/* lens rain after the blur: drops stay sharp */
 		if ( n_vp_rain::droplets_wanted( ) )
 			n_vp_rain::droplets_run( frame );
@@ -225,10 +233,11 @@ bool n_hud_point::flipped( ) { return g_flipped; }
 void n_hud_point::on_present( )
 {
 	g_done = g_flipped = false;
-	if ( !wanted( ) || !n_fx::in_game( ) )
+	n_blind_wire::on_present( );
+	if ( !armed( ) || !n_fx::in_game( ) )
 		return;
 
-	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
+	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_blind_wire::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
 		n_scene_depth::on_present( g_desc.Width, g_desc.Height );
 
 	if ( !g_hook.load( ) ) {
@@ -260,7 +269,7 @@ void n_hud_point::on_present( )
 /* game thread = the one that walks the callback list */
 void n_hud_point::on_override_view( )
 {
-	if ( g_registered || g_stop || !wanted( ) )
+	if ( g_registered || g_stop || !armed( ) )
 		return;
 
 	g_registered         = -1;

@@ -1,7 +1,7 @@
 #pragma once
 
 // Variables::Misc settings as plain globals, refreshed from the botox config by MoveVars::Sync()
-// every CreateMove and paint. Keybind::IsActive() = botox key semantics (0 always, 1 hold, 2 toggle; dead while keys_blocked).
+// every CreateMove and paint. Keybind::IsActive() = botox key semantics (0 always, 1 hold, 2 toggle; dead while binds_blocked).
 
 struct Keybind
 {

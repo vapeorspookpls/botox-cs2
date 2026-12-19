@@ -59,6 +59,9 @@ namespace n_menu
 		char m_visual_config_file[ 32 ] = { };
 
 		int m_selected_lua = 0;
+
+		/* a text field or a keybind widget takes the keys ( render thread writes, game thread reads ) */
+		bool m_typing = false;
 	};
 }
 

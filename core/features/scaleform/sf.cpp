@@ -64,7 +64,7 @@ namespace
 		void* m_pending = nullptr;
 		std::uint64_t m_seen_at = 0;
 		bool m_art_logged = false, m_blocked_logged = false;
-		float m_sent_alpha = -1.f;
+		float m_sent_alpha = -1.f, m_sent_scale = -1.f;
 		/* scripts ran and SfOff didn't yet. NOT m_loaded: the hud panel + its js outlive leaving a game ( chud_level_init ),
 		   so off in the main menu must still undo them */
 		std::atomic< bool > m_js_live{ false };
@@ -104,6 +104,18 @@ namespace
 		char js[ 160 ];
 		std::snprintf( js, sizeof( js ), "SfBgAlpha = %.3f; try { if (typeof ApplySettings === 'function') ApplySettings('menu'); } catch (e) { }",
 		               alpha );
+		n_view::run_hud_script( js );
+	}
+
+	/* menu slider in csgo hud_scaling units -> _track.js ui-scale on the hud regions */
+	void push_hud_scale( )
+	{
+		const float scale = std::clamp( GET_VARIABLE( g_variables.m_scaleform_hud_scale, float ), 0.5f, 0.95f );
+		if ( scale == g.m_sent_scale )
+			return;
+		g.m_sent_scale = scale;
+		char js[ 160 ];
+		std::snprintf( js, sizeof( js ), "SfHudScale = %.3f; try { SfScaleApply(); } catch (e) { $.Msg('[f_sf] hud scale: ' + e); }", scale );
 		n_view::run_hud_script( js );
 	}
 
@@ -172,6 +184,7 @@ void f_sfmoi::on_paint( )
 	}
 	if ( panel == g.m_loaded ) {
 		push_bg_alpha( );
+		push_hud_scale( );
 		return;
 	}
 	const std::uint64_t now = GetTickCount64( );
@@ -183,7 +196,7 @@ void f_sfmoi::on_paint( )
 	if ( now - g.m_seen_at < k_load_delay )
 		return;
 	load_scripts( );
-	g.m_sent_alpha = -1.f;
+	g.m_sent_alpha = g.m_sent_scale = -1.f;
 	g.m_loaded     = panel;
 	g.m_js_live = true;
 }

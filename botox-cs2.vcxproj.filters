@@ -732,6 +732,9 @@
     <ClCompile Include="core\features\screen\ambient_occlusion.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\screen\blind_wire.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\screen\bloom.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
@@ -1059,9 +1062,6 @@
     <ClInclude Include="core\features\aimbot\aim_step.h">
       <Filter>core\features\aimbot</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\aimbot\nospread_solve.h">
-      <Filter>core\features\aimbot</Filter>
-    </ClInclude>
     <ClInclude Include="core\features\indicators\jump_stamina_core.h">
       <Filter>core\features\indicators</Filter>
     </ClInclude>
@@ -1383,6 +1383,9 @@
     <ClInclude Include="core\features\movement\head_surf\head_policy.h">
       <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\movement\jump\key_cancel.h">
+      <Filter>core\features\movement\jump</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\movement\jump\jump_common.h">
       <Filter>core\features\movement\jump</Filter>
     </ClInclude>
@@ -1544,6 +1547,12 @@
     </ClInclude>
     <ClInclude Include="core\features\scaleform\sf_scripts.h">
       <Filter>core\features\scaleform</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\blind_wire.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\blind_wire_draw.h">
+      <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\draw_hook.h">
       <Filter>core\features\screen</Filter>

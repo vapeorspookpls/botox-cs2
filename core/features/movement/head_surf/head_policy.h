@@ -3,6 +3,9 @@
 #include <cmath>
 namespace head_policy
 {
+    // a fall that ends rising off a wall or a ceiling landed and autohopped, it held nothing. A slope can turn a fall up
+    inline bool jumped(bool slope, float vz, float end) { return !slope && vz < 0.f && end > 50.f; }
+
 // hold / catch gap = 7/256 - k*(1-n/64)*0.0195/64,
 // cut n in {8,4,16}/64, k in {.5,.25,.75}. Live 12-06: holds at 0.0226 / 0.0258 kept, lost at 0.0278 / 0.0292.
 constexpr double HOLD_CEIL=7./256.;

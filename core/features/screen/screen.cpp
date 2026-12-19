@@ -1,5 +1,6 @@
 #include "../features.h"
 #include "fx.h"
+#include "blind_wire.h"
 #include "../world/vp_rain.h"
 #include "../world/vp_grenadefx.h"
 #include "../esp/inner_glow.h"
@@ -16,6 +17,7 @@ void f_screen::setup( )
 	n_motion_blur::preload( );
 	n_reflections::preload( );
 	n_ambient_occlusion::preload( );
+	n_blind_wire::preload( );
 	n_vp_sky::preload( );
 	n_bloom::preload( );
 	n_color_correction::preload( );
@@ -36,6 +38,7 @@ void f_screen::shutdown( )
 	n_motion_blur::release( );
 	n_reflections::release( );
 	n_ambient_occlusion::release( );
+	n_blind_wire::release( );
 	n_vp_sky::release( );
 	n_vp_rain::droplets_release( );
 	n_color_correction::release( );

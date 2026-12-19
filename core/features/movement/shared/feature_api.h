@@ -6,7 +6,7 @@ namespace MovementInternal
 {
 	// ---- feature_common.cpp ----
 
-	bool BindActive(std::uint32_t bindVariable); // botox bind: style 0 always (menu closed), 1 hold, 2 toggle
+	bool BindActive(std::uint32_t bindVariable); // botox bind: style 0 always, 1 hold, 2 toggle
 	bool AnyFeatureWanted();                        // any of these features on: Run has to build the command
 	// input apply: the game's forward / left steps out, the move as one analog step at the tick's start
 	void FeatureMove(CUserCmd* pCommand, float forward, float left, bool record);
@@ -67,6 +67,10 @@ namespace MovementInternal
 	void DelayHop(CUserCmd* pCommand, const PreState& pre);
 	void JumpDuckHold(CUserCmd* pCommand, const PreState& pre);
 	void LongJump(CUserCmd* pCommand, const PreState& pre);
+	// long jump "adaptive key cancelling": the key along the flight stays out of the cmds after the jump, until a ticked stop.
+	// Goes before the bhop (its landing search runs the keys as sent); goes on with the long jump key let go
+	void LongJumpKeyCancel(CUserCmd* pCommand, const PreState& pre);
+	extern bool LongJumpCancels;
 	void MiniJump(CUserCmd* pCommand, const PreState& pre);
 	void AirDuck(CUserCmd* pCommand, const PreState& pre);
 	void AutoDuck(CUserCmd* pCommand, const PreState& pre);
@@ -96,6 +100,8 @@ namespace MovementInternal
 
 	// only these of your move keys stay in the cmd (the others let go, forward / left from what is left)
 	void KeepMoveKeys(CUserCmd* pCommand, const PreState& pre, uint64_t keep);
+	// the key whose direction (relative to the view) is nearest a world yaw
+	uint64_t KeyToward(float worldYaw, float viewYaw);
 	// the mouse's yaw since the last cmd (left positive), 0 when the last one is not on record
 	float MouseTurn(uint32_t command, float yaw);
 	void SnapTap(CUserCmd* pCommand, const PreState& pre);

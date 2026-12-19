@@ -1476,6 +1476,7 @@ namespace LegSurf
 		float thinCatchLine = FLT_MAX; // the line of the last one
 		bool thinCatchFlat = false;    // it was FlatCatch's
 		bool thinCatchAhead = false;   // the tick after it holds too
+		double thinCatchUntil = 0.0;   // set = asked ahead of its tick (GapAhead): ends then, no log
 
 		// crossing tick of a fall: fast fall that stands at line + 1/64, or a sweep that meets the line, then pieces that ride on
 		bool FlatCatch(const World& w, const Body& body, const Keep::Frame& f, float viewYaw, Result& r)
@@ -1486,7 +1487,7 @@ namespace LegSurf
 			if (f.Duck != body.P.Ducked || !(s0.Gap > Thin::GAP_MIN) || s0.Gap >= EDGE || !(fall > 9.5f))
 				return false;
 			const Stopwatch clock;
-			const double until = AirModel::Clock() + 1.5 * MS;
+			const double until = thinCatchUntil > 0.0 ? thinCatchUntil : AirModel::Clock() + 1.5 * MS;
 			Thin::Table t(w, body, f, until);
 			// line = level edge in wall plane this tick falls past, from map triangles (a sweep finds it only by rounding luck)
 			const float reach = (fall + 0.5f * t.G / 64.f) / 64.f, plane = -f.D - 16.f * (std::fabs(f.Nx) + std::fabs(f.Ny));
@@ -1680,7 +1681,7 @@ namespace LegSurf
 				}
 			}
 			static ULONGLONG log = 0;
-			if (TrickCore::Every(log, 250))
+			if (!(thinCatchUntil > 0.0) && TrickCore::Every(log, 250))
 				MESSAGE_INFO("[leg surf] flat line %s%s: %d pieces, feet %.4f -> line %.4f, stands at + %d/64, vz %.2f -> %.2f, gap %.5f, %.1f u/s, %d asked %d tried %d sims %d casts %.2f ms", done ? "caught, rides on, " : "in this tick, no way to ride it",
 					how, done ? r.P.Count : 0, body.P.Origin.z, body.P.Origin.z - line / 64.f, line - g.Best, body.P.Velocity.z, done ? r.Pred.Vz : 0.f, s0.Gap, hypotf(body.P.Velocity.x, body.P.Velocity.y), asks, tried, sims,
 					casts + t.Casts + g.T.Casts, clock.Ms());
@@ -1724,7 +1725,7 @@ namespace LegSurf
 			if (!(gap > Thin::GAP_MIN) || gap >= Flat::EDGE)
 				return false;
 			const Stopwatch clock;
-			Thin::Table t(w, body, f, AirModel::Clock() + Thin::MS);
+			Thin::Table t(w, body, f, thinCatchUntil > 0.0 ? thinCatchUntil : AirModel::Clock() + Thin::MS);
 			const float speed = fall + 0.5f * w.Rules.Gravity / 64.f;
 			Result best;
 			bool ahead = false;
@@ -1780,13 +1781,122 @@ namespace LegSurf
 			if (best.Type == Kind::None)
 				return false;
 			static ULONGLONG log = 0;
-			if (TrickCore::Every(log, 250))
+			if (!(thinCatchUntil > 0.0) && TrickCore::Every(log, 250))
 				MESSAGE_INFO("[leg surf] thin line caught: cut %d/64, z %.4f -> %.4f, vz %.2f -> %.2f, gap %.5f, %.1f u/s, %s, %d sims %.2f ms", best.P.N, body.P.Origin.z, best.Pred.Origin.z, body.P.Velocity.z,
 					best.Pred.Vz, gap, hypotf(body.P.Velocity.x, body.P.Velocity.y), ahead ? "rides on" : "no next tick found", sims, clock.Ms());
 			r = best;
 			thinCatchLine = line;
 			thinCatchAhead = ahead;
 			return true;
+		}
+
+		// Whether a fall rides on from such a line hangs on the gap it crosses with and the speed left into the wall: Deepen's last 0.125 u/s
+		// killed every way on (log 12-19, the lab drops it the same). The crossing tick can hardly change either, so the ticks before try
+		// side speeds and keep the first whose crossing the model rides on from. The own plan stays when it does already
+		bool GapAhead(const World& w, const Body& body, float viewYaw, bool inDuck, double spent, Result& r)
+		{
+			constexpr int TICKS = 3;
+			constexpr double MS = 2.5, CMD_MS = 7.5; // spent = what this cmd took so far
+			if (!(spent < CMD_MS - 0.5) || r.Type != Kind::Surf || r.Head || !r.LineValid || r.Pred.Vz > -9.5f || !(body.P.Velocity.z < -9.5f) || (body.P.Ducked || inDuck) != body.P.Ducked || r.Duck != body.P.Ducked)
+				return false;
+			const Keep::Frame f(w, body, body.P.Ducked, r.Nx, r.Ny, r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y), FLT_MAX);
+			const float gap = f.Gap(body);
+			if (!(gap > Thin::GAP_MIN) || gap >= Flat::EDGE)
+				return false;
+			const Stopwatch clock;
+			Plan coast;
+			coast.Type = 3;
+			coast.Duck = f.Duck;
+			// feet after each tick of the fall: nothing in the way, the first tick that passes a level edge in the wall plane
+			Body at = body;
+			float feet[TICKS + 2] = { body.P.Origin.z };
+			int ticks = 0;
+			for (; ticks <= TICKS; ++ticks)
+			{
+				const Body from = at;
+				const TickRec q = SimPlan(w, from, coast, &at);
+				if (!q.Ok || q.Ended || q.Vz > from.P.Velocity.z - 9.f)
+					break;
+				feet[ticks + 1] = q.Origin.z;
+			}
+			const Vector3D& o = body.P.Origin;
+			const float plane = -f.D - 16.f * (std::fabs(f.Nx) + std::fabs(f.Ny)), low = feet[ticks] - 10.f;
+			std::vector<std::array<Vector3D, 3>> tris;
+			bool nonMesh = false;
+			if (ticks < 1 || !QueryTris(w, Vector3D(o.x - 17.f, o.y - 17.f, low), Vector3D(o.x + 17.f, o.y + 17.f, o.z + 0.1f), tris, nonMesh))
+				return false;
+			float line = -FLT_MAX;
+			for (const auto& tri : tris)
+				for (int i = 0; i < 3; ++i)
+				{
+					const Vector3D &p = tri[i], &q = tri[(i + 1) % 3];
+					if (std::fabs(p.z - q.z) < 1e-3f && std::fabs(f.Nx * p.x + f.Ny * p.y - plane) < 0.01f && std::fabs(f.Nx * q.x + f.Ny * q.y - plane) < 0.01f && p.z <= feet[1] - 1.f / 64.f)
+						line = (std::max)(line, p.z);
+				}
+			int before = 1;   // ticks of fall before the crossing one, this one too
+			while (before < ticks && feet[before + 1] > line + 1.5f / 64.f)
+				++before;
+			if (line == -FLT_MAX || before > TICKS)
+				return false;
+			const float keepLine = thinCatchLine;
+			const bool keepFlat = thinCatchFlat, keepAhead = thinCatchAhead;
+			const double until = AirModel::Clock() + (std::min)(MS, CMD_MS - spent);
+			thinCatchUntil = until;
+			int tried = 0;
+			float met = 0.f;
+			TickRec first;
+			const auto rides = [&](const Plan& p)
+				{
+					Body b = body;
+					for (int k = 0; k < before; ++k)
+					{
+						const Body from = b;
+						const TickRec q = SimPlan(w, from, k ? coast : p, &b);
+						if (!q.Ok || q.Ended || q.Vz > from.P.Velocity.z - 9.f || !(f.Gap(b) > Thin::GAP_MIN) || f.Gap(b) >= Flat::EDGE)
+							return false;
+						if (!k)
+							first = q;
+					}
+					++tried;
+					b.ViewYaw = viewYaw;
+					met = f.Gap(b);
+					Result next = r;
+					next.Gap = met;
+					next.P = coast;
+					next.Pred = SimPlan(w, b, coast);
+					return RidesOn(w, b, next, 2, until);
+				};
+			Plan own = r.P;
+			own.Duck = f.Duck;
+			bool done = rides(own);
+			const bool ownRides = done;
+			for (const float into : { 0.f, 0.06f, -0.06f, 0.12f, -0.12f, 0.2f, -0.2f, 0.3f, -0.3f, 0.45f, -0.45f, 0.03f, -0.03f, 0.09f, -0.09f, 0.16f, -0.16f, -0.6f, -0.8f })
+			{
+				if (done || AirModel::Clock() > until)
+					break;
+				Plan p = coast;
+				if (into != 0.f)
+				{
+					float in = f.In(body), along = f.Along(body);
+					p.Type = 1;
+					p.Fwd0 = true;
+					p.Yaw0 = p.Yaw1 = StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * f.Lean(into, 1.f, 1.f, in, along)));
+				}
+				if (!(done = rides(p)))
+					continue;
+				r.P = p;
+				r.Pred = first;
+				r.Why = "gap for the line ahead";
+			}
+			thinCatchUntil = 0.0;
+			thinCatchLine = keepLine;
+			thinCatchFlat = keepFlat;
+			thinCatchAhead = keepAhead;
+			static ULONGLONG log = 0;
+			if (TrickCore::Every(log, 250))
+				MESSAGE_INFO("[leg surf] line %.4f in %d ticks: %s, gap %.5f -> %.5f, %d gaps tried, %.2f ms", line, before, ownRides ? "own gap rides on" : done ? "another gap rides on, taken" : "no gap found that rides on",
+					gap, met, tried, clock.Ms());
+			return done && !ownRides;
 		}
 
 		// such a line within 24 u under a box falling along the wall: the glue's glide stays on the wall for it
@@ -2959,6 +3069,8 @@ namespace MovementInternal
 		}
 		if (eff.Leg && !hung && ThinCatch(w, body, pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y, inDuck, r))
 			why = nullptr;
+		else if (eff.Leg && !hung)
+			GapAhead(w, body, pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y, inDuck, startMs + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(), r);
 		if (r.Type == Kind::None && keepable && !hung)
 		{
 			const char* after = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");

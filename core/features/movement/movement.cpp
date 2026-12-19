@@ -19,7 +19,7 @@ namespace MovementInternal
 
 void Movement::RunPost(CUserCmd* pCommand)
 {
-	if (UI::Toggled || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
+	if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
 		return;
 
 	// fireman's command is final-trialed as planned: nothing may rewrite it
@@ -60,14 +60,13 @@ void Movement::RunLast(CUserCmd* pCommand)
 		return;
 
 	// the edgebug's / risebug's / head surf's command exactly as its trial ran it
-	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurfRide(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand) || WriteCornerStuck(pCommand)))
+	if (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurfRide(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand) || WriteCornerStuck(pCommand))
 		return;
 
-	if (!UI::Toggled)
-		EmitStrafe(pCommand);
+	EmitStrafe(pCommand);
 
-	// A cmd none of ours rebuilt still has to start where the game wrote it from. With the menu open as well: anti-aim
-	// keeps turning cmds then (spin 180 with the menu open walked backwards on W).
+	// A cmd none of ours rebuilt still has to start where the game wrote it from: anti-aim turns those too
+	// (spin 180 walked backwards on W).
 	FixTickStart(pCommand);
 }
 
@@ -88,13 +87,6 @@ void Movement::Run(CUserCmd* pCommand)
 	// before anything moves the services: the start of this cmd's tick, for TickStartMove on every pass
 	if (Globals::LocalPlayerPawn)
 		CaptureTickStart(pCommand);
-
-	if (UI::Toggled)
-	{
-		// no ride runs under the menu: a flag left on keeps the ps / tb indicator lit
-		PixelSurfActive = TextureBugActive = PixelRecodeActive = LegSurfActive = false;
-		return;
-	}
 
 	// where the player looks before the aim assist may turn the view
 	Vector3D viewAngles(0.f, 0.f, 0.f);
@@ -208,6 +200,7 @@ void Movement::Run(CUserCmd* pCommand)
 	// on a ladder only the ladder pieces; risebug / head surf end their rides there themselves
 	if (state.OnLadder)
 	{
+		LongJumpCancels = false;
 		HeadSurfActive = false;
 		ResetAutoBounce();
 		ResetCornerStuck();
@@ -310,6 +303,7 @@ void Movement::Run(CUserCmd* pCommand)
 	JumpBug(pCommand, Pre);
 	SnapTap(pCommand, Pre);
 	NullStrafes(pCommand, Pre);
+	LongJumpKeyCancel(pCommand, Pre);
 	CrouchBug(pCommand, Pre);
 	DelayHop(pCommand, Pre);
 	AirDuck(pCommand, Pre);
@@ -330,7 +324,7 @@ void Movement::Run(CUserCmd* pCommand)
 
 void Movement::Paint()
 {
-	if (UI::Toggled || !Globals::LocalPlayerPawn || !Globals::LocalPlayerPawn->IsEntityAlive())
+	if (!Globals::LocalPlayerPawn || !Globals::LocalPlayerPawn->IsEntityAlive())
 		return;
 
 	DrawRiseBug();

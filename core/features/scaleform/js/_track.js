@@ -43,7 +43,84 @@ var SfGrow = function () {
 	SfCap = Math.max(512, 2 * (SfMade.length + SfStyled.length + SfClassed.length + SfMoved.length + SfImaged.length + SfPropped.length));
 };
 
-var SfCreate = function () {
+/* csgo "hud scale" 1:1 ( client.dll hud_scaling, 0.5 .. 0.95, default 0.85 ): ui-scale = hud_scaling / 0.85 on each hud region.
+   cs2 scales the same regions by its own hud_scaling ( 0.9 .. 1.1 ), this takes over while scaleform is on.
+   csgo leaves alerts, join, win, death, spectator and vote panels alone, so those stay out */
+var SfHudScale = (typeof SfHudScale === 'number') ? SfHudScale : 0.85;
+var SfScaleRegions = ['HudTopLeft', 'HudTopCenter', 'HudTopRight', 'HudBottomRight', 'HudBottomCenter', 'HudLowerLeft',
+	'ChatContainer', 'HudRadio', 'BuyMenuTeamCounterContainer', 'BuyMenuMoney', 'EmbeddedHudWeaponSelection'];
+var SfScaleHosted = ['HA', 'Ammo', 'MoneyRoot', 'Hint', 'ProgressAnchor'];
+/* kept over a second load: leaving + rejoining runs the scripts again on the same hud panel, no SfOff between */
+var SfScaleSeen = (typeof SfScaleSeen === 'undefined') ? {} : SfScaleSeen;
+var SfScaleHost = (typeof SfScaleHost === 'undefined') ? null : SfScaleHost;
+
+/* full screen region for own root panels, like the csgo regions they sat in: edges hold, only the content scales */
+var SfHost = function (root) {
+	if (!SfLive(SfScaleHost) || SfScaleHost.GetParent() !== root) {
+		SfScaleHost = $.CreatePanel('Panel', root, 'SfHudScaleHost');
+		SfScaleHost.SfMine = true;
+		SfMade.push(SfScaleHost);
+		SfScaleHost.hittest = false;
+		SfScaleHost.style.width = '100%';
+		SfScaleHost.style.height = '100%';
+		SfScaleHost.style.zIndex = '20';
+	}
+	return SfScaleHost;
+};
+
+/* written again when the panel is new, the slider moved or the game put its own value back */
+var SfScaleSet = function (key, panel, scale) {
+	if (!SfLive(panel))
+		return;
+	var seen = SfScaleSeen[key];
+	if (seen && seen.panel === panel && seen.scale === scale && seen.read === SfRead(panel, 'uiScale'))
+		return;
+	panel.style.uiScale = (scale * 100).toFixed(3) + '%';
+	SfScaleSeen[key] = {panel: panel, scale: scale, read: SfRead(panel, 'uiScale')};
+};
+
+var SfScaleFind = function (id) {
+	var seen = SfScaleSeen[id];
+	return (seen && SfLive(seen.panel)) ? seen.panel : $.GetContextPanel().FindChildTraverse(id);
+};
+
+var SfScaleApply = function () {
+	if (!SfOn)
+		return;
+	var scale = Math.max(0.5, Math.min(0.95, SfHudScale)) / 0.85;
+	SfScaleSet('host', SfScaleHost, scale);
+	for (var id of SfScaleRegions) {
+		var panel = SfScaleFind(id);
+		/* both games pin the chat at 0.9 on the end of match screen */
+		var pinned = id === 'ChatContainer' && SfLive(panel) && panel.GetParent().BHasClass('EndOfMatchChat');
+		SfScaleSet(id, panel, pinned ? 0.9 : scale);
+	}
+	/* spectator plate sits in HudBottomCenter on cs2, on its own ( unscaled ) in csgo */
+	SfScaleSet('Spec', SfScaleFind('Spec'), 1 / scale);
+};
+
+/* the game only writes a region when its cvar changes: hand back its current value */
+var SfScaleOff = function () {
+	var stock = NaN;
+	try {
+		stock = parseFloat(GameInterfaceAPI.GetSettingString('hud_scaling'));
+	} catch (error) {
+	}
+	for (var id of SfScaleRegions) {
+		var seen = SfScaleSeen[id];
+		if (!seen || !SfLive(seen.panel))
+			continue;
+		SfTry(function () {
+			seen.panel.style.uiScale = id === 'HudRadio' ? null : ((isFinite(stock) ? stock : 1) * 100).toFixed(3) + '%';
+		});
+	}
+	SfScaleSeen = {};
+	SfScaleHost = null;
+};
+
+var SfCreate = function (type, parent, id) {
+	if (parent === $.GetContextPanel() && SfScaleHosted.indexOf(id) !== -1)
+		arguments[1] = SfHost(parent);
 	var p = $.CreatePanel.apply($, arguments);
 	if (p) {
 		p.SfMine = true;
@@ -311,6 +388,8 @@ var SfOff = function () {
 				t[prop] = t.SfProps[prop];
 			});
 	}
+
+	SfScaleOff();
 
 	for (var made of SfMade) {
 		if (!SfLive(made))

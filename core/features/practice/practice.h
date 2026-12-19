@@ -34,8 +34,10 @@ namespace n_practice
 	/* ---- shared helpers ( practice.cpp ) ---- */
 	float now( );
 	bool keys_blocked( );
+	/* feature binds live on under the menu: only typing / binding a key in it stops them */
+	bool binds_blocked( );
 	bool key_down( int vk );
-	/* botox check_input semantics: 0 always ( off while the menu is open ), 1 hold, 2 toggle on release.
+	/* botox check_input semantics: 0 always, 1 hold, 2 toggle on release.
 	   inside rec_feat_scope_t a playing route answers ( live replay ), else the keyboard; an active bind is noted for the recording */
 	bool bind_active( const key_bind_t& bind );
 	/* a bare key held as a hold bind ( same replay / note path ) */

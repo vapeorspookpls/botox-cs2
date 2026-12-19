@@ -302,8 +302,8 @@ namespace
 			keySource = "analog";
 		}
 
-		// physical WASD, only while CS2 has focus and the menu is closed
-		if (keyForward == 0.f && keyLeft == 0.f && !n_practice::keys_blocked())
+		// physical WASD, only while CS2 has focus and nothing is typed in the menu
+		if (keyForward == 0.f && keyLeft == 0.f && !n_practice::binds_blocked())
 		{
 			const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
 			if (down('W')) keyForward += 1.f;

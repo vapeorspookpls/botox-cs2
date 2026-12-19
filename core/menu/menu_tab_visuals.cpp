@@ -643,6 +643,18 @@ void n_menu::impl_t::tab_visuals( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+			ImGui::Checkbox( "wireframe in smoke", &GET_VARIABLE( g_variables.m_blind_wire_smoke, bool ) );
+			if ( GET_VARIABLE( g_variables.m_blind_wire_smoke, bool ) )
+				ImGui::OptionPopup(
+					"wireframe in smoke settings",
+					[ & ]( ) { ImGui::ColorEdit4( "color##wireframe in smoke", &GET_VARIABLE( g_variables.m_blind_wire_smoke_color, c_color ), color_picker_alpha_flags ); },
+					ImVec2( 220.f, -1.f ) );
+			ImGui::Checkbox( "wireframe when flashed", &GET_VARIABLE( g_variables.m_blind_wire_flash, bool ) );
+			if ( GET_VARIABLE( g_variables.m_blind_wire_flash, bool ) )
+				ImGui::OptionPopup(
+					"wireframe when flashed settings",
+					[ & ]( ) { ImGui::ColorEdit4( "color##wireframe when flashed", &GET_VARIABLE( g_variables.m_blind_wire_flash_color, c_color ), color_picker_alpha_flags ); },
+					ImVec2( 220.f, -1.f ) );
 			ImGui::Checkbox( "remove first person legs", &GET_VARIABLE( g_variables.m_remove_first_person_legs, bool ) );
 			ImGui::Checkbox( "remove visual recoil", &GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) );
 			ImGui::Checkbox( "remove scope overlay", &GET_VARIABLE( g_variables.m_remove_scope, bool ) );
@@ -1372,6 +1384,10 @@ void n_menu::impl_t::tab_visuals( )
 					[ & ]( ) {
 						ImGui::SliderFloat( "background opacity##scaleform", &GET_VARIABLE( g_variables.m_scaleform_bg_opacity, float ), 0.f,
 						                    1.f, "%.2f" );
+						ImGui::SliderFloat( "hud scale##scaleform", &GET_VARIABLE( g_variables.m_scaleform_hud_scale, float ), 0.5f, 0.95f,
+						                    "%.2f" );
+						if ( ImGui::IsItemHovered( ) )
+							ImGui::SetTooltip( "same as csgo hud scale, 0.85 = default" );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

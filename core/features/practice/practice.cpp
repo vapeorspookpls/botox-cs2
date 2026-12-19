@@ -474,12 +474,16 @@ float n_practice::now( )
 }
 
 /* ponytail: menu + window focus only ( no cs2 input layer yet: chat / console typing still reaches binds ) */
-bool n_practice::keys_blocked( )
+static bool window_unfocused( )
 {
 	DWORD process = 0;
 	GetWindowThreadProcessId( GetForegroundWindow( ), &process );
-	return g_menu.m_opened || process != GetCurrentProcessId( );
+	return process != GetCurrentProcessId( );
 }
+
+bool n_practice::keys_blocked( ) { return g_menu.m_opened || window_unfocused( ); }
+
+bool n_practice::binds_blocked( ) { return g_menu.m_typing || window_unfocused( ); }
 
 bool n_practice::key_down( const int vk )
 {
@@ -488,9 +492,9 @@ bool n_practice::key_down( const int vk )
 
 static bool bind_live( const key_bind_t& bind )
 {
-	const bool blocked = n_practice::keys_blocked( );
+	const bool blocked = n_practice::binds_blocked( );
 	switch ( bind.m_key_style ) {
-	case 0: return !g_menu.m_opened;
+	case 0: return true;
 	case 1: return n_practice::key_down( bind.m_key ) && !blocked;
 	case 2: {
 		/* ponytail: polled edge, a press + release between two calls is missed */
@@ -523,7 +527,7 @@ static bool replay_bind( const bool live, const int key, const int style )
 
 bool n_practice::bind_active( const key_bind_t& bind ) { return replay_bind( bind_live( bind ), bind.m_key, bind.m_key_style ); }
 
-bool n_practice::hold_active( const int vk ) { return replay_bind( key_down( vk ) && !keys_blocked( ), vk, 1 ); }
+bool n_practice::hold_active( const int vk ) { return replay_bind( key_down( vk ) && !binds_blocked( ), vk, 1 ); }
 
 bool n_practice::edge_t::pressed( const key_bind_t& bind )
 {

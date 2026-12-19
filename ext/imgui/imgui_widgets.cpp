@@ -2236,6 +2236,8 @@ bool ImGui::Keybind( const char* label, key_bind_t* key_data, bool has_style )
 		OpenPopup( label );
 
 	if ( g.ActiveId == id ) {
+		g.WantTextInputNextFrame = 1; // waiting for a key = typing, feature binds stay quiet
+
 		for ( auto i = 0; i < IM_ARRAYSIZE( io.MouseDown ); i++ ) {
 			if ( io.MouseDown[ i ] ) {
 				switch ( i ) {

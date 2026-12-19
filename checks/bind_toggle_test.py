@@ -16,7 +16,7 @@ STUBS = r"""
 #include <unordered_map>
 #include <utility>
 struct key_bind_t { int m_key, m_key_style; };
-struct { bool m_opened = false; } g_menu;
+struct { bool m_opened = false, m_typing = false; } g_menu;
 static bool g_down = false;
 typedef unsigned long DWORD;
 static int GetForegroundWindow() { return 0; }
@@ -25,6 +25,7 @@ static DWORD GetCurrentProcessId() { return 1; }
 static int GetAsyncKeyState(int) { return g_down ? 0x8000 : 0; }
 namespace n_practice {
 	bool keys_blocked() { return g_menu.m_opened; }
+	bool binds_blocked() { return g_menu.m_typing; }
 	bool key_down(int) { return g_down; }
 	bool bind_active(const key_bind_t& bind);
 }
@@ -45,7 +46,16 @@ int main() {
 	tap(); same("tap off", false);
 	enabled = false; tap(); enabled = true; frame(); same("tap while disabled", true);
 	tap(); same("tap after", false);
-	g_menu.m_opened = true; tap(); g_menu.m_opened = false; frame(); same("tap under menu", false);
+	g_menu.m_opened = true;
+	tap(); same("tap under menu", true);
+	g_menu.m_typing = true; tap(); same("tap while typing", true);
+	const key_bind_t always{ 0, 0 }, hold{ 6, 1 };
+	g_down = true;
+	if (bind_live(hold)) { puts("FAIL hold while typing"); fails++; }
+	g_menu.m_typing = false;
+	if (!bind_live(hold) || !bind_live(always)) { puts("FAIL hold / always under menu"); fails++; }
+	g_down = false;
+	g_menu.m_opened = false; frame(); same("menu closed again", true);
 	puts(fails ? "FAILED" : "ok");
 	return fails;
 }

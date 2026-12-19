@@ -251,6 +251,7 @@
     <ClCompile Include="core\features\prediction\run_command_trial.cpp" />
     <ClCompile Include="core\features\scaleform\sf.cpp" />
     <ClCompile Include="core\features\screen\ambient_occlusion.cpp" />
+    <ClCompile Include="core\features\screen\blind_wire.cpp" />
     <ClCompile Include="core\features\screen\bloom.cpp" />
     <ClCompile Include="core\features\screen\color_correction.cpp" />
     <ClCompile Include="core\features\screen\draw_hook.cpp" />
@@ -403,7 +404,6 @@
     <ClInclude Include="core\config\vars_vp_rain.inc" />
     <ClInclude Include="core\config\vars_vp_sky.inc" />
     <ClInclude Include="core\features\aimbot\aim_step.h" />
-    <ClInclude Include="core\features\aimbot\nospread_solve.h" />
     <ClInclude Include="core\features\indicators\jump_stamina_core.h" />
     <ClInclude Include="core\features\misc\team_damage.h" />
     <ClInclude Include="core\features\movement\head_surf\hull_faces.h" />
@@ -532,6 +532,7 @@
     <ClInclude Include="core\features\movement\shared\trick_common.h" />
     <ClInclude Include="core\features\movement\shared\trick_plan.h" />
     <ClInclude Include="core\features\movement\strafe\advanced_strafe.h" />
+    <ClInclude Include="core\features\movement\jump\key_cancel.h" />
     <ClInclude Include="core\features\movement\strafe\null_side.h" />
     <ClInclude Include="core\features\movement\strafe\strafe_common.h" />
     <ClInclude Include="core\features\movement\texturebug\cut_seed.h" />
@@ -565,6 +566,8 @@
     <ClInclude Include="core\features\prediction\run_command_trial.h" />
     <ClInclude Include="core\features\prediction\start_cache.h" />
     <ClInclude Include="core\features\scaleform\sf_scripts.h" />
+    <ClInclude Include="core\features\screen\blind_wire.h" />
+    <ClInclude Include="core\features\screen\blind_wire_draw.h" />
     <ClInclude Include="core\features\screen\draw_hook.h" />
     <ClInclude Include="core\features\screen\fx.h" />
     <ClInclude Include="core\features\screen\ambient_occlusion_math.h" />

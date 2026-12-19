@@ -5,17 +5,6 @@ namespace
 	using MovementInternal::PreState;
 	using MovementInternal::StrafeCommon::SurfOwnsTick;
 
-	// the key whose direction (relative to the view) is nearest a world yaw
-	uint64_t KeyToward(float worldYaw, float viewYaw)
-	{
-		const float relative = MovementInternal::NormalizeYaw(worldYaw - viewYaw);
-		if (std::fabsf(relative) <= 45.f)
-			return IN_FORWARD;
-		if (std::fabsf(relative) >= 135.f)
-			return IN_BACK;
-		return relative > 0.f ? IN_MOVELEFT : IN_MOVERIGHT;
-	}
-
 	uint64_t Opposite(uint64_t key)
 	{
 		switch (key)

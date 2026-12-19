@@ -674,6 +674,17 @@ void n_menu::impl_t::on_end_scene( )
 
 	image_pick_apply( );
 
+	/* a key just bound / typed stays blocked until it is let go: its release would flip a toggle bind */
+	{
+		const ImGuiIO& io = ImGui::GetIO( );
+		bool down         = ImGui::IsAnyMouseDown( );
+		for ( int vk = 0x08; vk <= 0xFE && !down; ++vk )
+			down = io.KeysDown[ vk ] && ( GetAsyncKeyState( vk ) & 0x8000 ) != 0; /* alt-tab loses the up */
+		if ( !this->m_opened )
+			this->m_search_focus = false;
+		this->m_typing = this->m_opened && ( io.WantTextInput || this->m_search_focus || ( this->m_typing && down ) );
+	}
+
 	/* eject snaps shut: init thread releases the module at once, never under a menu frame */
 	if ( g_ctx.m_eject_requested )
 		this->m_anim_progress = 0.f;
