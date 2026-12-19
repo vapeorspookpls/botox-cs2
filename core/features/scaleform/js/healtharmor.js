@@ -12,25 +12,25 @@ var HaBox = {
 	edgeGap: 0,
 	bottomGap: 0,
 	height: StatusPlateHeight,
-	hpWidth: 200,
+	hpWidth: 207,
 
 	hpBgSize: '100% 100%',
-	armorWidth: 265,
+	armorWidth: 273,
 
 	iconFrameWidth: 30,
 	iconSize: 20,
-	hpIconX: 12,
-	hpIconY: 3,
-	armorIconX: 10,
-	armorIconY: 2,
-	iconOpacity: '0.85',
+	hpIconX: 11,
+	hpIconY: 5,
+	armorIconX: 9,
+	armorIconY: 4,
+	iconOpacity: '0.65',
 
 	textFrameWidth: 70,
-	textFrameHeight: 51,
-	hpTextX: 36,
-	armorTextX: 38,
-	textY: 3,
-	fontSize: 42,
+	textFrameHeight: 57,
+	hpTextX: 38,
+	armorTextX: 36,
+	textY: 8,
+	fontSize: 47,
 	textMarginLeft: 5,
 	color: '#ffffff',
 	textShadow: '0px 0px 3px 0.0 #000000DD',
@@ -39,15 +39,15 @@ var HaBox = {
 	criticalFill: '#ff0000',
 
 	barWidth: 84,
-	barHeight: 11,
-	barY: 29,
-	barTrack: '#00000050',
-	barBorder: '1px solid #74787CB3',
+	barHeight: 15,
+	barY: 33,
+	barTrack: '#000000B3',
+	barBorder: '1px solid #373734AD',
 	barOpacity: '0.90',
-	barThreeDigitX: 108,
-	armorBarX: 108,
-	healthDigitShift: 5,
-	armorDigitShift: 19,
+	barThreeDigitX: 114,
+	armorBarX: 112,
+	healthDigitShift: 0,
+	armorDigitShift: 0,
 	armorMax: 100,
 	hurtFill: '#ff0000',
 	hurtMs: 1000,
@@ -206,7 +206,7 @@ if (HaOwner) {
 		HaSet(label, 'marginLeft', HaBox.textMarginLeft + 'px');
 		HaSet(label, 'textAlign', align || 'center');
 		HaSet(label, 'horizontalAlign', align === 'left' ? 'left' : 'center');
-		HaSet(label, 'textOverflow', 'shrink');
+		HaSet(label, 'textOverflow', 'noclip');
 		label.AddClass('hud-colored');
 
 		var bar = $.CreatePanel('Panel', group, id + 'Bar');
@@ -221,6 +221,7 @@ if (HaOwner) {
 		HaSet(bar, 'verticalAlign', 'top');
 		HaSet(bar, 'backgroundColor', HaBox.barTrack);
 		HaSet(bar, 'border', HaBox.barBorder);
+		HaSet(bar, 'padding', '1px');
 
 		var fill = $.CreatePanel('Panel', bar, id + 'Fill');
 		fill.hittest = false;
@@ -241,7 +242,7 @@ if (HaOwner) {
 	var HaHealth = HaGroup('HAHealth', 'hpplate', HaBox.hpWidth, 0,
 		HaBox.hpIconX, HaBox.hpIconY, HaBox.hpTextX, HaBox.healthDigitShift, HaBox.hpBgSize, 'center');
 	var HaArmor = HaGroup('HAArmor', 'armorplate', HaBox.armorWidth, HaBox.hpWidth,
-		HaBox.armorIconX, HaBox.armorIconY, HaBox.armorTextX, HaBox.armorDigitShift, '100% 100%', 'left');
+		HaBox.armorIconX, HaBox.armorIconY, HaBox.armorTextX, HaBox.armorDigitShift, '100% 100%', 'center');
 
 	PaintArt(HaHealth.icon, 'hpicon', {size: 'contain'});
 	PaintArt(HaArmor.icon, 'armoricon', {size: 'contain'});

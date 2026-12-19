@@ -525,7 +525,37 @@ namespace
 		{ Base::Services, "CCSPlayer_MovementServices", "m_nTraceCount", 4 },
 		{ Base::Services, "CCSPlayer_MovementServices", "m_StuckLast", 4 },
 		{ Base::SceneNode, "CGameSceneNode", "m_nodeToWorld", 0x20 },
+		// the weapon runs in a trial too: a held inspect / attack left its anim state and the trial's time on the live weapon
+		{ Base::Weapon, "C_CSWeaponBase", "m_iWeaponGameplayAnimState", 2 },
+		{ Base::Weapon, "C_CSWeaponBase", "m_flWeaponGameplayAnimStateTimestamp", 4 },
+		{ Base::Weapon, "C_CSWeaponBase", "m_flInspectCancelCompleteTime", 4 },
+		{ Base::Weapon, "C_CSWeaponBase", "m_bInspectPending", 1 },
+		{ Base::Weapon, "C_CSWeaponBase", "m_bInspectShouldLoop", 1 },
+		{ Base::Weapon, "C_CSWeaponBase", "m_flWeaponActionPlaybackRate", 4 },
+		{ Base::WeaponServices, "CCSPlayer_WeaponServices", "m_bBlockInspectUntilNextGraphUpdate", 1 },
 	};
+
+	// weapon services: the weapon timing graph. Every command steps it 1/64 s (client 0x180902b90 CCSPlayerWeaponTimingGraph::RunTick)
+	// and its clip ends set the weapon's state, so the trial of each command ran draws / inspects at 2x until the next snapshot.
+	// Null = RunTick skips it
+	uint32_t TimingGraphOffset()
+	{
+		static const uint32_t offset = []
+			{
+				const uint8_t* at = Utils::Memory::SignatureScan("client.dll", "4C 39 BE ? ? ? ? 74 ? 4D 85 F6 74 ? 49 8B CE E8 ? ? ? ? 48 8D BE");
+				uint32_t found = 0;
+				if (at)
+					std::memcpy(&found, at + 3, 4);
+				if (found < 0x100 || found > 0x4000 || (found & 7))
+				{
+					MESSAGE_ERROR("[prediction] weapon timing graph not found (0x%X): trials speed up weapon anims", found);
+					return 0u;
+				}
+				MESSAGE_INFO("[prediction] trials leave the weapon timing graph alone (weapon services +0x%X)", found);
+				return found;
+			}();
+		return offset;
+	}
 
 	struct Objects
 	{
@@ -1106,6 +1136,12 @@ namespace
 			At<int>(objects.Weapon, primary) = 0x3fffffff;
 		if (const uint32_t secondary = TRIAL_OFFSET("C_BasePlayerWeapon", "m_nNextSecondaryAttackTick"))
 			At<int>(objects.Weapon, secondary) = 0x3fffffff;
+
+		if (const uint32_t graph = TimingGraphOffset())
+		{
+			snapshot.Save(objects.WeaponServices + graph, 8);
+			At<uintptr_t>(objects.WeaponServices, graph) = 0;
+		}
 
 		// ---- the ticks ----
 		InTrial = true;

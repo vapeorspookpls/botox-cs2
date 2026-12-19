@@ -6,6 +6,7 @@
 #include "../misc/misc.h"
 #include "../hud/hud.h"
 #include "../world/vp_grenadefx.h"
+#include "../world/vp_sky.h"
 
 #include "../../../valve/structs/c_view_setup.h"
 #include "../../../valve/structs/c_csgo_input.h"
@@ -188,7 +189,8 @@ namespace
 		}
 	}
 
-	/* ---- post fx layer builder ( client 0x1811f0150 ): 5th arg -> { float health boost amount, bool legacy sniper scope } ---- */
+	/* ---- post fx layer builder ( client 0x1811f15b0 ): 5th arg -> { float health boost amount, bool legacy sniper scope, +8 float inaccuracy,
+	   +0xc float bob[ 2 ], +0x14 int line width, +0x18 int spread gap ( the game reads it only with cl_sniper_show_inaccuracy on ) } ---- */
 	using post_fx_fn = void*( __fastcall* )( void*, void*, void*, void*, std::uint8_t* );
 	post_fx_fn o_post_fx = nullptr;
 
@@ -208,6 +210,18 @@ namespace
 
 		if ( fx[ 4 ] && GET_VARIABLE( g_variables.m_remove_scope, bool ) && !g_ctx.m_unloading )
 			fx[ 4 ] = 0;
+
+		n_vp_sky::scope_t scope{ };
+		if ( fx[ 4 ] ) {
+			static CConVar* const show_gap = Interfaces::pConVar ? Interfaces::pConVar->GetConVar( "cl_sniper_show_inaccuracy" ) : nullptr;
+			scope.m_on = true;
+			std::memcpy( &scope.m_inaccuracy, fx + 0x8, sizeof( scope.m_inaccuracy ) );
+			std::memcpy( scope.m_bob, fx + 0xc, sizeof( scope.m_bob ) );
+			std::memcpy( &scope.m_line_width, fx + 0x14, sizeof( scope.m_line_width ) );
+			if ( show_gap && show_gap->value.i1 )
+				std::memcpy( &scope.m_gap, fx + 0x18, sizeof( scope.m_gap ) );
+		}
+		n_vp_sky::on_scope( scope );
 
 		return o_post_fx( a, b, c, d, fx );
 	}

@@ -27,34 +27,35 @@ namespace
 	struct knife_t {
 		std::uint16_t m_def;
 		const char* m_model;
+		const char* m_class; // items_game name = weapons.vdata m_szName = clip pick name of the hands graph
 	};
 
 	// menu "knife model" order, models = items_game model_player
 	constexpr knife_t k_knives[] = {
-		{ 0, nullptr },
-		{ 500, "weapons/models/knife/knife_bayonet/weapon_knife_bayonet.vmdl" },
-		{ 508, "weapons/models/knife/knife_m9/weapon_knife_m9.vmdl" },
-		{ 507, "weapons/models/knife/knife_karambit/weapon_knife_karambit.vmdl" },
-		{ 514, "weapons/models/knife/knife_bowie/weapon_knife_bowie.vmdl" },
-		{ 515, "weapons/models/knife/knife_butterfly/weapon_knife_butterfly.vmdl" },
-		{ 512, "weapons/models/knife/knife_falchion/weapon_knife_falchion.vmdl" },
-		{ 505, "weapons/models/knife/knife_flip/weapon_knife_flip.vmdl" },
-		{ 506, "weapons/models/knife/knife_gut/weapon_knife_gut.vmdl" },
-		{ 509, "weapons/models/knife/knife_tactical/weapon_knife_tactical.vmdl" },
-		{ 516, "weapons/models/knife/knife_push/weapon_knife_push.vmdl" },
-		{ 520, "weapons/models/knife/knife_navaja/weapon_knife_navaja.vmdl" },
-		{ 522, "weapons/models/knife/knife_stiletto/weapon_knife_stiletto.vmdl" },
-		{ 523, "weapons/models/knife/knife_talon/weapon_knife_talon.vmdl" },
-		{ 519, "weapons/models/knife/knife_ursus/weapon_knife_ursus.vmdl" },
-		{ 42, "weapons/models/knife/knife_default_ct/weapon_knife_default_ct.vmdl" },
-		{ 59, "weapons/models/knife/knife_default_t/weapon_knife_default_t.vmdl" },
-		{ 41, "weapons/models/knife/knife_default_t/weapon_knife_default_t.vmdl" },
-		{ 503, "weapons/models/knife/knife_css/weapon_knife_css.vmdl" },
-		{ 521, "weapons/models/knife/knife_outdoor/weapon_knife_outdoor.vmdl" },
-		{ 518, "weapons/models/knife/knife_canis/weapon_knife_canis.vmdl" },
-		{ 517, "weapons/models/knife/knife_cord/weapon_knife_cord.vmdl" },
-		{ 525, "weapons/models/knife/knife_skeleton/weapon_knife_skeleton.vmdl" },
-		{ 526, "weapons/models/knife/knife_kukri/weapon_knife_kukri.vmdl" },
+		{ 0, nullptr, nullptr },
+		{ 500, "weapons/models/knife/knife_bayonet/weapon_knife_bayonet.vmdl", "weapon_bayonet" },
+		{ 508, "weapons/models/knife/knife_m9/weapon_knife_m9.vmdl", "weapon_knife_m9_bayonet" },
+		{ 507, "weapons/models/knife/knife_karambit/weapon_knife_karambit.vmdl", "weapon_knife_karambit" },
+		{ 514, "weapons/models/knife/knife_bowie/weapon_knife_bowie.vmdl", "weapon_knife_survival_bowie" },
+		{ 515, "weapons/models/knife/knife_butterfly/weapon_knife_butterfly.vmdl", "weapon_knife_butterfly" },
+		{ 512, "weapons/models/knife/knife_falchion/weapon_knife_falchion.vmdl", "weapon_knife_falchion" },
+		{ 505, "weapons/models/knife/knife_flip/weapon_knife_flip.vmdl", "weapon_knife_flip" },
+		{ 506, "weapons/models/knife/knife_gut/weapon_knife_gut.vmdl", "weapon_knife_gut" },
+		{ 509, "weapons/models/knife/knife_tactical/weapon_knife_tactical.vmdl", "weapon_knife_tactical" },
+		{ 516, "weapons/models/knife/knife_push/weapon_knife_push.vmdl", "weapon_knife_push" },
+		{ 520, "weapons/models/knife/knife_navaja/weapon_knife_navaja.vmdl", "weapon_knife_gypsy_jackknife" },
+		{ 522, "weapons/models/knife/knife_stiletto/weapon_knife_stiletto.vmdl", "weapon_knife_stiletto" },
+		{ 523, "weapons/models/knife/knife_talon/weapon_knife_talon.vmdl", "weapon_knife_widowmaker" },
+		{ 519, "weapons/models/knife/knife_ursus/weapon_knife_ursus.vmdl", "weapon_knife_ursus" },
+		{ 42, "weapons/models/knife/knife_default_ct/weapon_knife_default_ct.vmdl", "weapon_knife" },
+		{ 59, "weapons/models/knife/knife_default_t/weapon_knife_default_t.vmdl", "weapon_knife_t" },
+		{ 41, "weapons/models/knife/knife_default_t/weapon_knife_default_t.vmdl", "weapon_knife_t" },
+		{ 503, "weapons/models/knife/knife_css/weapon_knife_css.vmdl", "weapon_knife_css" },
+		{ 521, "weapons/models/knife/knife_outdoor/weapon_knife_outdoor.vmdl", "weapon_knife_outdoor" },
+		{ 518, "weapons/models/knife/knife_canis/weapon_knife_canis.vmdl", "weapon_knife_canis" },
+		{ 517, "weapons/models/knife/knife_cord/weapon_knife_cord.vmdl", "weapon_knife_cord" },
+		{ 525, "weapons/models/knife/knife_skeleton/weapon_knife_skeleton.vmdl", "weapon_knife_skeleton" },
+		{ 526, "weapons/models/knife/knife_kukri/weapon_knife_kukri.vmdl", "weapon_knife_kukri" },
 	};
 	constexpr int k_knife_count = static_cast< int >( std::size( k_knives ) );
 
@@ -77,7 +78,7 @@ namespace
 	constexpr std::size_t k_name_size          = 161;
 
 	struct offsets_t {
-		std::uint32_t identity, identity_flags, scene_node, owner_entity, team, health, subclass;
+		std::uint32_t identity, identity_flags, scene_node, owner_entity, team, health;
 		std::uint32_t node_child, node_sibling, node_owner, model_state, model_name, mesh_mask;
 		std::uint32_t weapon_services, my_weapons, hud_arms, econ_gloves, reapply_gloves, spawn_time;
 		std::uint32_t attr_manager, attr_item, attrs_initialized, xuid_low, xuid_high, fb_paint, fb_seed, fb_wear, fb_stattrak;
@@ -95,7 +96,7 @@ namespace
 	// weapon, C_EconItemView*, force, has custom visuals, null ( client 0x180829f70 call site )
 	using create_composite_fn = void( __fastcall* )( void*, void*, bool, bool, void* );
 	using has_custom_fn       = bool( __fastcall* )( void* );
-	using subclass_fn   = void( __fastcall* )( void* );
+	using symbol_fn     = void*( * )( const char* );
 	using mesh_mask_fn  = void( __fastcall* )( void*, std::uint64_t );
 	using body_group_fn = void( __fastcall* )( void*, const char*, unsigned int );
 	using alloc_fn      = void* ( * )( std::size_t );
@@ -108,7 +109,7 @@ namespace
 	regen_fn s_regen           = nullptr;
 	create_composite_fn s_create_composite = nullptr;
 	has_custom_fn s_has_custom             = nullptr;
-	subclass_fn s_subclass     = nullptr;
+	symbol_fn s_symbol         = nullptr;
 	mesh_mask_fn s_mesh_mask   = nullptr;
 	body_group_fn s_body_group = nullptr;
 	alloc_fn s_alloc           = nullptr;
@@ -165,7 +166,6 @@ namespace
 		get( "C_BaseEntity", "m_hOwnerEntity", o.owner_entity );
 		get( "C_BaseEntity", "m_iTeamNum", o.team );
 		get( "C_BaseEntity", "m_iHealth", o.health );
-		get( "C_BaseEntity", "m_nSubclassID", o.subclass );
 		get( "CGameSceneNode", "m_pChild", o.node_child );
 		get( "CGameSceneNode", "m_pNextSibling", o.node_sibling );
 		get( "CGameSceneNode", "m_pOwner", o.node_owner );
@@ -308,55 +308,67 @@ namespace
 		return legacy;
 	}
 
-	std::uint32_t murmur2_lower( const char* text, std::uint32_t seed )
+	// ---- knife clips: drawn hands only ----
+	// clip pick = weapon name param of viewmodel.vnmgraph ( ReflectWeaponState 0x180912740: vdata m_szAnimClass, else m_szName ). weapon
+	// services step the same graph once a command ( 0x180902b90 CCSPlayerWeaponTimingGraph::RunTick ): its clip ends set the networked weapon
+	// state. a custom name there ( subclass swap, 12-11 ) ended draw / inspect at another time than the server ( karambit 4.87 s, stock
+	// 6.2 s ): online each snapshot put the old state back and the clip restarted. so vdata stays stock, only the hands get the name
+	constexpr std::uint32_t k_graph_controller = 0x1130; // hands -> their weapon graph controller ( getter 0x18093ef90 )
+	constexpr std::uint32_t k_name_param       = 0x128;  // controller: { parameter list*, int16 index }, value at list[ +0x10 ][ index ] + 0x18
+
+	struct hands_t {
+		std::atomic< void* > m_weapon{ nullptr }, m_arms{ nullptr }, m_name{ nullptr };
+		std::atomic< bool > m_drawn{ false }; // last weapon the hands graph took = our knife
+	} g_hands{ };
+
+	using reflect_fn = void( __fastcall* )( void*, void* );
+	using seed_fn    = void( __fastcall* )( void*, void* );
+	reflect_fn o_reflect = nullptr;
+	seed_fn o_seed       = nullptr;
+
+	void set_hands_knife( void* weapon, void* arms, std::uint16_t def )
 	{
-		constexpr std::uint32_t m = 0x5bd1e995u;
-		const int length          = static_cast< int >( std::strlen( text ) );
-		std::uint32_t h           = seed ^ static_cast< std::uint32_t >( length );
-		const auto* data          = reinterpret_cast< const unsigned char* >( text );
-		const auto low            = []( unsigned char c ) { return static_cast< std::uint32_t >( c >= 'A' && c <= 'Z' ? c + 32 : c ); };
-
-		int len = length;
-		for ( ; len >= 4; len -= 4, data += 4 ) {
-			std::uint32_t k = low( data[ 0 ] ) | low( data[ 1 ] ) << 8 | low( data[ 2 ] ) << 16 | low( data[ 3 ] ) << 24;
-			k *= m;
-			k ^= k >> 24;
-			k *= m;
-			h *= m;
-			h ^= k;
-		}
-
-		switch ( len ) {
-		case 3: h ^= low( data[ 2 ] ) << 16; [[fallthrough]];
-		case 2: h ^= low( data[ 1 ] ) << 8; [[fallthrough]];
-		case 1:
-			h ^= low( data[ 0 ] );
-			h *= m;
-		default: break;
-		}
-
-		h ^= h >> 13;
-		h *= m;
-		h ^= h >> 15;
-		return h;
+		const char* cls = weapon && arms ? n_skins_econ::knife_class( def ) : nullptr;
+		void* name      = cls && s_symbol ? s_symbol( cls ) : nullptr;
+		if ( name != g_hands.m_name )
+			MESSAGE_INFO( "[knife_anim] hands clips: %s", name ? cls : "stock" );
+		g_hands.m_weapon = weapon;
+		g_hands.m_arms   = arms;
+		g_hands.m_name   = name;
 	}
 
-	// m_nSubclassID = MurmurHash2LowerCase( "<def index>", 0x31415926 ), UpdateSubClass reloads VData from it
-	std::uint32_t subclass_id( std::uint16_t def )
+	void __fastcall hk_reflect( void* controller, void* weapon )
 	{
-		char text[ 16 ];
-		snprintf( text, sizeof( text ), "%u", static_cast< unsigned >( def ) );
-		return murmur2_lower( text, 0x31415926u );
+		o_reflect( controller, weapon );
+
+		void* const arms = g_hands.m_arms;
+		if ( !arms || g_ctx.m_unloading )
+			return;
+		seh( [ & ] {
+			if ( field< void* >( arms, k_graph_controller ) != controller )
+				return;
+			void* const name = g_hands.m_name;
+			g_hands.m_drawn  = name && weapon == g_hands.m_weapon;
+			auto* list       = field< std::uint8_t* >( controller, k_name_param );
+			const int index  = field< std::int16_t >( controller, k_name_param + 8 );
+			if ( !g_hands.m_drawn || !valid_ptr( list ) || index < 0 )
+				return;
+			auto* values = field< std::uint8_t** >( list, 0x10 );
+			if ( valid_ptr( values ) && valid_ptr( values[ index ] ) )
+				field< void* >( values[ index ], 0x18 ) = name;
+		} );
 	}
 
-	void set_subclass( void* weapon, std::uint16_t def )
+	// hands back on screen: the game copies the timing graph's state in, that one runs the stock knife's clips
+	void __fastcall hk_seed( void* arms, void* state )
 	{
-		field< std::uint32_t >( weapon, o.subclass ) = subclass_id( def );
-		s_subclass( weapon );
+		if ( !g_ctx.m_unloading && arms == g_hands.m_arms && g_hands.m_drawn )
+			return;
+		o_seed( arms, state );
 	}
 
 	// ---- knife anim skeleton ----
-	// subclass picks the clips, but the knife track is sampled on the skeleton the hud knife's CModel lists ( knife_<x>.vnmskel ):
+	// the name picks the clips, but the knife track is sampled on the skeleton the hud knife's CModel lists ( knife_<x>.vnmskel ):
 	// another knife's track never reaches the model. CModel +0x440 count / +0x448 entries 0x50 ( client 0x181775e10 ):
 	// +0 CNmSkeleton handle, +0x08 vec model bone -> skel bone ( pose apply 0x180ab8840 ), +0x20 vec skel -> model ( push 0x1810c8a70 ),
 	// +0x38 float channel maps. patch the entry to the anim knife skeleton, maps by bone name, rebuild arms graph skeleton list ( 0x1809335a0 )
@@ -782,7 +794,6 @@ namespace
 		std::int32_t m_vec_size, m_vec_alloc;
 		void* m_vec_mem;
 		std::uint64_t m_mesh_mask;
-		std::uint32_t m_subclass;
 		char m_model[ 260 ];
 	};
 
@@ -799,7 +810,7 @@ namespace
 		bool m_log_children = false;
 		std::uint32_t m_hud = k_no_handle; // hud weapon last applied to: it spawns after the world weapon, often after our apply frames
 		std::uint64_t m_mesh = 1;
-		int m_subclass_fixes = 0;
+		int m_model_fixes = 0;
 		want_t m_applied{ };
 	};
 
@@ -877,7 +888,6 @@ namespace
 		b.m_fb_wear           = field< float >( weapon, o.fb_wear );
 		b.m_xuid_low          = field< std::uint32_t >( weapon, o.xuid_low );
 		b.m_xuid_high         = field< std::uint32_t >( weapon, o.xuid_high );
-		b.m_subclass          = field< std::uint32_t >( weapon, o.subclass );
 
 		const auto state = model_state_of( weapon );
 		b.m_mesh_mask    = state && !g_old_models.contains( handle_of( weapon ) ) ? field< std::uint64_t >( state, o.mesh_mask ) : k_mesh_hd;
@@ -1064,8 +1074,10 @@ namespace
 
 		attr_t attrs[ 3 + 2 + k_sticker_slots * 4 ];
 		int count = 0;
-		if ( w.m_kit > 0 ) {
+		if ( w.m_kit > 0 )
 			attrs[ count++ ] = { 6, static_cast< float >( w.m_kit ) };
+		// also without a kit: the game appends a missing 7 / 8 itself, the list moves = drift, 29 reapplies in 0.5 s
+		if ( w.m_kit > 0 || w.m_stattrak >= 0 || std::any_of( std::begin( w.m_sticker ), std::end( w.m_sticker ), []( int id ) { return id > 0; } ) ) {
 			attrs[ count++ ] = { 7, static_cast< float >( w.m_seed ) };
 			attrs[ count++ ] = { 8, w.m_wear };
 		}
@@ -1110,10 +1122,6 @@ namespace
 				s_set_model( weapon, w.m_model );
 			if ( w.m_kit > 0 || w.m_model )
 				set_mesh_mask( weapon, st.m_mesh );
-
-			// hud arms graph picks knife clips from vdata anim class ( ReflectWeaponState 0x180912740: vdata+0x868, else m_szName ), model stays
-			if ( w.m_knife && ( w.m_anim_def || w.m_def ) )
-				set_subclass( weapon, w.m_anim_def ? w.m_anim_def : w.m_def );
 
 			with_soc( item, [ & ] {
 				regen( weapon, nullptr );
@@ -1171,11 +1179,6 @@ namespace
 			set_mesh_mask( weapon, b.m_mesh_mask );
 			if ( hud )
 				set_mesh_mask( hud, b.m_mesh_mask );
-
-			if ( st.m_applied.m_knife && ( st.m_applied.m_def || st.m_applied.m_anim_def ) ) {
-				field< std::uint32_t >( weapon, o.subclass ) = b.m_subclass;
-				s_subclass( weapon );
-			}
 
 			regen( weapon, hud );
 			field< bool >( item, o.disallow_soc ) = b.m_disallow_soc;
@@ -1467,7 +1470,8 @@ namespace
 		const int size      = list && valid_ptr( handles ) && list->m_size > 0 && list->m_size <= 64 ? list->m_size : 0;
 
 		std::uint32_t seen[ 64 ];
-		int seen_count = 0;
+		int seen_count  = 0;
+		bool have_knife = false;
 
 		for ( int i = 0; i < size; i++ ) {
 			const std::uint32_t handle = handles[ i ];
@@ -1486,8 +1490,11 @@ namespace
 			const bool knife        = is_knife_def( def );
 			const want_t want       = knife ? want_knife( ) : want_weapon( def );
 
-			if ( knife )
+			if ( knife ) {
+				have_knife = true;
 				sync_knife_skeleton( pawn, hud_weapon_of( pawn, handle ), want.m_anim_model );
+				set_hands_knife( weapon, hud_arms_of( pawn ), want.m_anim_def ? want.m_anim_def : want.m_def );
+			}
 
 			if ( !want.m_on ) {
 				if ( tracked ) {
@@ -1541,20 +1548,10 @@ namespace
 				continue;
 			}
 
-			// server resends m_nSubclassID ( join / full packet ): stock vdata back = stock knife clips. no regen needed, not drift capped
-			if ( knife && ( want.m_anim_def || want.m_def ) ) {
-				const std::uint32_t id = subclass_id( want.m_anim_def ? want.m_anim_def : want.m_def );
-				if ( field< std::uint32_t >( weapon, o.subclass ) != id ) {
-					if ( st.m_subclass_fixes++ < 3 )
-						MESSAGE_INFO( "[knife_anim] weapon %u subclass reset by game ( %08x ), set again", handle & 0x7FFF,
-						              field< std::uint32_t >( weapon, o.subclass ) );
-					seh( [ & ] { set_subclass( weapon, want.m_anim_def ? want.m_anim_def : want.m_def ); } );
-				}
-			}
-
 			auto* hud = hud_weapon_of( pawn, handle );
 			if ( hud && handle_of( hud ) != st.m_hud && safe_to_modify( hud ) ) {
-				st.m_hud = handle_of( hud );
+				st.m_hud         = handle_of( hud );
+				st.m_model_fixes = 0;
 				MESSAGE_INFO( "[f_skins] hud weapon %u appeared for weapon %u, applying", st.m_hud & 0x7FFF, handle & 0x7FFF );
 				seh( [ & ] { with_soc( item, [ & ] { apply_hud( hud, want, st.m_mesh ); } ); } );
 			} else if ( hud && ( want.m_kit > 0 || want.m_model ) ) {
@@ -1562,6 +1559,14 @@ namespace
 				const auto state = model_state_of( hud );
 				if ( state && field< std::uint64_t >( state, o.mesh_mask ) != st.m_mesh )
 					seh( [ & ] { set_mesh_mask( hud, st.m_mesh ); } );
+
+				// vdata names the stock knife model: if the game ever puts that one back, ours again ( capped, each one is a regen )
+				const char* model = model_name_of( hud );
+				if ( want.m_model && model && std::strcmp( model, want.m_model ) != 0 && st.m_model_fixes < 3 && safe_to_modify( hud ) ) {
+					st.m_model_fixes++;
+					MESSAGE_INFO( "[f_skins] hud weapon %u model is '%s', set ours again", st.m_hud & 0x7FFF, model );
+					seh( [ & ] { with_soc( item, [ & ] { apply_hud( hud, want, st.m_mesh ); } ); } );
+				}
 			}
 
 			if ( st.m_log_children && !window ) {
@@ -1570,6 +1575,9 @@ namespace
 				log_children( "hud weapon", hud );
 			}
 		}
+
+		if ( !have_knife )
+			set_hands_knife( nullptr, nullptr, 0 );
 
 		for ( auto it = g_items.begin( ); it != g_items.end( ); ) {
 			if ( std::find( seen, seen + seen_count, it->first ) != seen + seen_count ) {
@@ -1667,6 +1675,7 @@ namespace
 		g_skel_patch = { };
 		g_skel_model = nullptr;
 		g_skel_anim  = nullptr;
+		set_hands_knife( nullptr, nullptr, 0 );
 		g_items.clear( );
 		g_old_models.clear( );
 		g_glove = { };
@@ -1676,6 +1685,14 @@ namespace
 		g_last_team  = 0;
 		g_last_spawn = 0.f;
 	}
+}
+
+const char* n_skins_econ::knife_class( std::uint16_t def )
+{
+	for ( const knife_t& knife : k_knives )
+		if ( def && knife.m_def == def )
+			return knife.m_class;
+	return nullptr;
 }
 
 void f_skins::setup( )
@@ -1698,7 +1715,6 @@ void f_skins::setup( )
 	s_has_custom = reinterpret_cast< has_custom_fn >(
 		scan( "ItemHasCustomVisuals", "client.dll",
 	          "40 53 48 83 EC 20 48 8B D9 48 85 C9 75 08 32 C0 48 83 C4 20 5B C3 48 8D 0D ? ? ? ? FF 15 ? ? ? ? 48 83 38 00" ) );
-	s_subclass  = reinterpret_cast< subclass_fn >( scan( "UpdateSubClass", "client.dll", "4C 8B DC 53 48 81 EC ? ? ? ? 48 8B 41" ) );
 	s_rebind    = reinterpret_cast< rebind_fn >(
 		scan( "RebuildSecondarySkeletons", "client.dll", "48 89 4C 24 08 55 53 48 8B EC 48 83 EC 78 48 83 B9 50 04 00 00 00 48 8B D9 0F 84 ? ? ? ? 48 89 7C 24 70" ) );
 	s_mesh_mask = reinterpret_cast< mesh_mask_fn >(
@@ -1709,11 +1725,12 @@ void f_skins::setup( )
 	if ( const HMODULE tier0 = GetModuleHandleA( "tier0.dll" ) ) {
 		s_alloc  = reinterpret_cast< alloc_fn >( GetProcAddress( tier0, "MemAlloc_AllocFunc" ) );
 		s_free   = reinterpret_cast< free_fn >( GetProcAddress( tier0, "MemAlloc_FreeFunc" ) );
+		s_symbol = reinterpret_cast< symbol_fn >( GetProcAddress( tier0, "_MakeGlobalSymbol" ) );
 		s_insert = reinterpret_cast< insert_fn >( GetProcAddress( tier0, "?Insert@CBufferString@@QEAAPEBDHPEBDH_N@Z" ) );
 	}
 	s_resource_system = n_skins_econ::create_interface( "resourcesystem.dll", "ResourceSystem013" );
 
-	g_offsets_ok = resolve_offsets( ) && s_set_model && s_apply_econ && s_regen && s_subclass && s_mesh_mask && s_body_group && s_alloc && s_free;
+	g_offsets_ok = resolve_offsets( ) && s_set_model && s_apply_econ && s_regen && s_mesh_mask && s_body_group && s_alloc && s_free;
 	if ( !g_offsets_ok ) {
 		MESSAGE_ERROR( "skins: disabled, missing pattern / export / schema field" );
 		return;
@@ -1722,6 +1739,16 @@ void f_skins::setup( )
 	HooksManager::CreateHook( "WeaponUsesLegacyModel", "client.dll",
 	                          "48 83 EC 28 48 8B 05 ? ? ? ? 8B 50 58 83 FA 01 74 ? 85 D2 74 ? 48 81 C1 ? ? ? ? 74 ? E8 ? ? ? ? 48 85 C0 74 ? 80 B8 AE 00 00 00 00",
 	                          false, &o_uses_legacy, reinterpret_cast< void* >( hk_uses_legacy ) );
+
+	// both or none: the name without the seed skip leaves stock clips on the custom knife after a weapon switch
+	if ( !s_symbol ) {
+		MESSAGE_ERROR( "[knife_anim] tier0 _MakeGlobalSymbol missing, knife clips stay stock" );
+	} else if ( HooksManager::CreateHook( "HandsGraphSeed", "client.dll",
+	                                    "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B DA 48 8B 89 ? ? ? ? 48 8B 01 FF 50 70 48 85 C0 74 07 48 8B 80 ? ? ? ? 48 8B 88",
+	                                    false, &o_seed, reinterpret_cast< void* >( hk_seed ) ) )
+		HooksManager::CreateHook( "ReflectWeaponState", "client.dll",
+		                          "40 55 53 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC A0 00 00 00 48 8D 05 ? ? ? ? 48 C7 45 CF B6 00 00 00", false, &o_reflect,
+		                          reinterpret_cast< void* >( hk_reflect ) );
 }
 
 void f_skins::shutdown( )

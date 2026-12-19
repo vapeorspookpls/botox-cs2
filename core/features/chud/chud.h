@@ -34,7 +34,7 @@ namespace n_chud_impl
 
 	/* weapon helpers ( game thread ) */
 	void* weapon_vdata( C_BaseEntity* weapon );
-	std::string weapon_short_name( void* vdata ); /* "weapon_ak47" -> "ak47" */
+	std::string weapon_short_name( C_BaseEntity* weapon, void* vdata ); /* "weapon_ak47" -> "ak47" */
 	int weapon_gear_slot( void* vdata );          /* gear_slot_t: 0 rifle, 1 pistol, 2 knife, 3 grenades, 4 c4 */
 	int weapon_max_clip( void* vdata );
 	int weapon_clip( C_BaseEntity* weapon );

@@ -1,6 +1,7 @@
 #include "vp_hud.h"
 #include "hud.h"
 #include "../view/view.h"
+#include "../skins/skins_econ.h"
 
 #include <algorithm>
 #include <cmath>
@@ -777,7 +778,8 @@ namespace
 		const auto* const vdata = *reinterpret_cast< const std::uint8_t* const* >( reinterpret_cast< const std::uint8_t* >( weapon ) + subclass + 8 );
 		if ( !vdata || IsBadReadPtr( vdata, std::max( name_off, type_off ) + 8 ) )
 			return false;
-		const char* const name = *reinterpret_cast< const char* const* >( vdata + name_off );
+		const char* const knife = n_skins_econ::knife_class( weapon->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( ) );
+		const char* const name  = knife ? knife : *reinterpret_cast< const char* const* >( vdata + name_off );
 		if ( !name || IsBadStringPtrA( name, 64 ) || std::strncmp( name, "weapon_", 7 ) )
 			return false;
 		out.m_name = std::string( name + 7, strnlen( name + 7, 56 ) );

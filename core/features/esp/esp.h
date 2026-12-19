@@ -76,6 +76,8 @@ namespace n_esp
 		gradient_rect,
 		poly_filled,
 		poly_outline,
+		polyline,
+		polyline_gradient, // col1 top -> col2 bottom, p1.y .. p2.y
 		circle,
 		circle_filled,
 		text
@@ -96,6 +98,7 @@ namespace n_esp
 		int font_slot      = esp_font_text;
 		int text_flags     = 0; // 0 = none, 1 = dropshadow, 2 = outline
 		std::string str    = { };
+		std::vector< ImVec2 > pts = { };
 	};
 
 	ImFont* resolve_font( int font_slot );

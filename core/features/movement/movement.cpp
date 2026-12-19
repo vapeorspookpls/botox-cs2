@@ -233,6 +233,15 @@ void Movement::Run(CUserCmd* pCommand)
 		return;
 	}
 
+	// pushed off a ladder: before the rides, they would steer back to it
+	if (LadderPushAway(pCommand, Pre))
+	{
+		HeadSurfActive = false;
+		if (Record.StepCount)
+			SortSubtickSteps(pCommand);
+		return;
+	}
+
 	SlowWalk(pCommand, Pre);
 
 	// order: pixelsurf, edgebug, texturebug, risebug / head surf, then jumps / bhop / strafe. The

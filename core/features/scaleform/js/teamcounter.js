@@ -21,14 +21,10 @@ runtime.dispose = function () {
 };
 SfOffHooks.push(runtime.dispose);
 
-var TcRoot = function (counter) {
-	return counter || contextPanel.FindChildTraverse('HudTeamCounter');
-};
-
 var SetFailures = {};
 
 var Set = function (panel, property, value) {
-	if (!runtime.active || contextPanel.SfTeamCounterRuntime !== runtime)
+	if (!panel || !runtime.active || contextPanel.SfTeamCounterRuntime !== runtime)
 		return;
 	try {
 		if (panel.style[property] !== value)
@@ -36,42 +32,35 @@ var Set = function (panel, property, value) {
 	} catch (error) {
 		if (!SetFailures[property]) {
 			SetFailures[property] = true;
-					}
+			$.Msg('[f_sf] teamcounter ' + property + ' = ' + value + ': ' + error);
+		}
 	}
 };
 
-var Tc = {
-	plate: '#000000d4',
-	timerSize: '23px',
-	scoreSize: '22px',
-	scoreCt: '#6f9ec4',
-	scoreT: '#b99636',
-	scoreGap: '1px',
-	aliveWidth: '55px',
-	aliveHeight: '55px',
-	aliveGap: '3px',
-	countSize: '40px',
-	aliveTextSize: '13px',
-	aliveTextColor: '#999999',
-	timerHeight: '27px',
-	scoreRowHeight: '27px',
-	scoreBgHeight: '27px',
-	scoreBgTop: '1px',
-	columnWidth: 75,
-	bombY: '-16px',
-	bombHeight: '84px',
+var SetAll = function (panel, styles) {
+	for (var property in styles)
+		Set(panel, property, styles[property]);
 };
 
-var ChromeClasses = ['equipinfo__bg-container', 'equipinfo__container', 'healthbar-container',
-	'healthbar__bg', 'healthbar__health-number', 'equipinfo__row--health', 'AvatarL__HealthBar',
-	'AvatarL_BG', 'AvatarL__name', 'prdr__root'];
+/* numbers = moi styles/hud/hudteamcounter.css ( botox-assets/moi ), class meaning = csgo client CCSGOHudTeamCounter */
+var Plate = '#000000D4';
 
-var ChromeIds = ['PlayerCount'];
+var Teams = {
+	ct: {art: 'teamct', fill: '#72859dDD', border: '1px solid #454b51'},
+	t: {art: 'teamt', fill: '#987344E0', border: '1px solid #483a2a'},
+};
 
-var HideChrome = function (counter) {
-	var root = TcRoot(counter);
-	if (!root)
-		return;
+var Frames = {
+	plain: {avatarMargin: '2px 1px 5px 1px', barTop: '-10px', barLeft: '-0.25px', barWidth: '48.7px'},
+	white: {border: '3px solid #ffffff', avatarMargin: '0px -2px 0px -2px', barTop: '-11px', barLeft: '0.75px', barWidth: '46.7px'},
+	spectate: {border: '3px solid #D8D8D8D8', avatarMargin: '0px -2px 0px -2px', barTop: '-11px', barLeft: '0.75px', barWidth: '46.7px'},
+};
+
+/* cs2 only parts moi has no place for */
+var ChromeClasses = ['equipinfo__bg-container', 'equipinfo__container', 'healthbar__bg', 'healthbar__health-number',
+	'equipinfo__row--health', 'AvatarL_BG', 'AvatarL__name', 'HTC__kills', 'prdr__root'];
+
+var HideChrome = function (root) {
 	for (var group of ChromeClasses) {
 		var panels = root.FindChildrenWithClassTraverse(group);
 		for (var at = 0; at < panels.length; ++at) {
@@ -79,209 +68,149 @@ var HideChrome = function (counter) {
 			panels[at].RemoveClass(group);
 		}
 	}
-	for (var id of ChromeIds) {
-		var panel = root.FindChildTraverse(id);
-		if (panel)
-			Set(panel, 'visibility', 'collapse');
-	}
+	Set(root.FindChildTraverse('PlayerCount'), 'visibility', 'collapse');
 };
 
-var StyleScore = function (counter) {
-	var root = TcRoot(counter);
-	if (!root)
-		return;
+var StyleScore = function (root) {
+	SetAll(root.FindChildTraverse('ScoreAndTimeAndBomb'), {width: '79px', height: 'fit-children', verticalAlign: 'top',
+		marginLeft: '1px', marginRight: '1px', marginBottom: '0px'});
+	Set(root.FindChildTraverse('ScoreAndTime'), 'height', 'fit-children');
+	Set(root.FindChildTraverse('GameTime'), 'height', '27px');
+	SetAll(root.FindChildTraverse('Timer'), {backgroundColor: Plate, marginBottom: '1px'});
+
 	var timer = root.FindChildTraverse('TimerText');
 	if (timer) {
-		Set(timer, 'fontFamily', 'Stratum2 Bold Monodigit');
-		Set(timer, 'fontSize', Tc.timerSize);
-		Set(timer, 'color', '#ffffff');
-	}
-	var timerBox = root.FindChildTraverse('Timer');
-	if (timerBox)
-		Set(timerBox, 'backgroundColor', Tc.plate);
-	var gameTime = root.FindChildTraverse('GameTime');
-	if (gameTime)
-		Set(gameTime, 'height', Tc.timerHeight);
-
-	var gap = parseInt(Tc.scoreGap, 10) || 0;
-	var compact = root.BHasClass('counter-compact');
-	var compactHeight = parseInt(Tc.timerHeight, 10) + gap + parseInt(Tc.scoreRowHeight, 10);
-
-	var scoreBgRight = Math.floor((Tc.columnWidth - gap) / 2);
-	var scoreBgLeft = Tc.columnWidth - gap - scoreBgRight;
-	var column = root.FindChildTraverse('ScoreAndTimeAndBomb');
-	if (column) {
-		Set(column, 'width', Tc.columnWidth + 'px');
-		Set(column, 'height', compact ? compactHeight + 'px' : 'fit-children');
-		Set(column, 'verticalAlign', 'top');
-		Set(column, 'marginBottom', compact ? '0px' : '4px');
-	}
-	var scoreAndTime = root.FindChildTraverse('ScoreAndTime');
-	if (scoreAndTime)
-		Set(scoreAndTime, 'height', compact ? compactHeight + 'px' : 'fit-children');
-	if (timer)
-		Set(timer, 'width', (Tc.columnWidth - 2) + 'px');
-
-	for (var side of [['ScoreCT', Tc.scoreCt], ['ScoreT', Tc.scoreT]]) {
-		var score = root.FindChildTraverse(side[0]);
-		if (!score)
-			continue;
-		Set(score, 'fontFamily', 'Stratum2 Bold Monodigit');
-		Set(score, 'fontSize', Tc.scoreSize);
-		Set(score, 'color', side[1]);
-		score.RemoveClass('additive');
+		var red = timer.BHasClass('teamcounter_red_timer');
+		SetAll(timer, {fontFamily: 'Stratum2', fontWeight: 'bold', fontSize: '28px', letterSpacing: '0px', width: '100%',
+			color: red ? '#ff0000' : '#ffffff', marginLeft: red ? '0px' : '2px', marginTop: '-3px', marginBottom: '4px'});
 	}
 
-	for (var bgSide of [['GameScore__BGL', 'marginRight', scoreBgLeft], ['GameScore__BGR', 'marginLeft', scoreBgRight]])
-		for (var bg of root.FindChildrenWithClassTraverse(bgSide[0])) {
-			Set(bg, 'backgroundColor', Tc.plate);
-			Set(bg, bgSide[1], Tc.scoreGap);
-			Set(bg, 'height', Tc.scoreBgHeight);
-			Set(bg, 'marginTop', Tc.scoreBgTop);
-			Set(bg, 'width', bgSide[2] + 'px');
+	SetAll(root.FindChildTraverse('GameScore'), {marginTop: '1px', height: '27px'});
+	for (var side of [['GameScore__BGL', 'marginRight', 'ScoreCT', '#6f9ec4'], ['GameScore__BGR', 'marginLeft', 'ScoreT', '#B99636']]) {
+		for (var bg of root.FindChildrenWithClassTraverse(side[0])) {
+			SetAll(bg, {backgroundColor: Plate, width: '39px', height: '24px'});
+			Set(bg, side[1], '1px');
 		}
-	var scoreRow = root.FindChildTraverse('GameScore');
-	if (scoreRow) {
-		Set(scoreRow, 'marginTop', Tc.scoreGap);
-		Set(scoreRow, 'height', Tc.scoreRowHeight);
+		SetAll(root.FindChildTraverse(side[2]), {fontFamily: 'Stratum2', fontWeight: 'bold', fontSize: '22px', color: side[3],
+			marginTop: '-1px', paddingTop: '1px'});
 	}
 
-	var bombStatus = root.FindChildTraverse('BombStatus');
-	if (bombStatus) {
-		Set(bombStatus, 'y', Tc.bombY);
-		Set(bombStatus, 'height', Tc.bombHeight);
+	SetAll(root.FindChildTraverse('BombStatus'), {y: '-16px', height: '79px'});
+	SetAll(root.FindChildTraverse('BombDefused'), {width: '80%', height: '80%', x: '7px'});
+	for (var bomb of ['BombPlanted', 'BombPlantedLines', 'BombDefused']) {
+		var icon = root.FindChildTraverse(bomb);
+		if (icon && !icon.BHasClass('additive'))
+			icon.AddClass('additive');
 	}
 };
 
-var CountSide = function (box, counter) {
-	for (var at = box; at && at !== counter; at = at.GetParent()) {
+var CountSide = function (box, root) {
+	for (var at = box; at && at !== root; at = at.GetParent()) {
 		if (at.BHasClass('team__large_container--left'))
-			return 'left';
+			return 'alive-ct';
 		if (at.BHasClass('team__large_container--right'))
-			return 'right';
+			return 'alive-t';
 	}
 	return null;
 };
 
-var StyleCompact = function (counter, compact) {
-	var root = TcRoot(counter);
-	if (!root)
-		return;
-
-	for (var rowId of ['TeamLargeCT', 'TeamLargeT']) {
-		var row = root.FindChildTraverse(rowId);
-		if (row)
-			Set(row, 'visibility', compact ? 'collapse' : 'visible');
+/* player count instead of avatars: moi AliveBackgroundCT / T */
+var StyleCompact = function (root, compact) {
+	for (var row of [['TeamLargeCT', 'marginRight', '-2px'], ['TeamLargeT', 'marginLeft', '6px']]) {
+		var tiles = root.FindChildTraverse(row[0]);
+		Set(tiles, 'visibility', compact ? 'collapse' : 'visible');
+		Set(tiles, row[1], row[2]);
 	}
 
-	var boxes = root.FindChildrenWithClassTraverse('TeamLarge__PlayerCount');
-	for (var fresh = 0; fresh < boxes.length; ++fresh) {
-		var side = CountSide(boxes[fresh], root);
+	for (var fresh of root.FindChildrenWithClassTraverse('TeamLarge__PlayerCount')) {
+		var side = CountSide(fresh, root);
 		if (!side)
 			continue;
-		boxes[fresh].AddClass(side === 'left' ? 'alive-ct' : 'alive-t');
-		boxes[fresh].RemoveClass('TeamLarge__PlayerCount');
+		fresh.AddClass(side);
+		fresh.RemoveClass('TeamLarge__PlayerCount');
 	}
 
-	var sides = [['alive-ct', 'alivect', 'right'], ['alive-t', 'alivet', 'left']];
-	for (var pair of sides) {
-		var found = root.FindChildrenWithClassTraverse(pair[0]);
-		for (var at = 0; at < found.length; ++at) {
-			var box = found[at];
-			var parent = box.GetParent();
-			var direct = parent && (parent.BHasClass('horizontal-align-right')
-				|| parent.BHasClass('team__large_container--left')
-				|| parent.BHasClass('team__large_container--right')
-				|| (parent.GetParent() && (parent.GetParent().BHasClass('team__large_container--left')
-					|| parent.GetParent().BHasClass('team__large_container--right'))));
-			if (!direct) {
-				Set(box, 'visibility', 'collapse');
-				continue;
-			}
-			Set(box, 'visibility', 'visible');
-			Set(box, 'width', Tc.aliveWidth);
-			Set(box, 'height', (parseInt(Tc.timerHeight, 10) + (parseInt(Tc.scoreGap, 10) || 0)
-				+ parseInt(Tc.scoreRowHeight, 10)) + 'px');
-			Set(box, 'horizontalAlign', pair[2]);
-			Set(box, 'verticalAlign', 'top');
-			Set(box, 'marginLeft', Tc.aliveGap);
-			Set(box, 'marginRight', Tc.aliveGap);
-			Set(box, 'opacity', compact ? '1.0' : '0.0');
-			PaintArt(box, pair[1]);
-			Set(box, 'fontFamily', 'Stratum2 Bold Monodigit');
-			Set(box, 'fontSize', Tc.countSize);
-			Set(box, 'color', '#ffffff');
-			Set(box, 'textShadow', '0px 0px 2px 4.0 #000000');
-			Set(box, 'textAlign', 'center');
-			Set(box, 'paddingTop', '2px');
-
-			for (var alive of box.Children()) {
-				Set(alive, 'fontFamily', 'Stratum2');
-				Set(alive, 'fontWeight', 'light');
-				Set(alive, 'fontSize', Tc.aliveTextSize);
-				Set(alive, 'color', Tc.aliveTextColor);
-				Set(alive, 'opacity', '0.57');
-				Set(alive, 'textShadow', '1px 1px 1px 2.0 #000000');
-				Set(alive, 'textAlign', 'center');
-				Set(alive, 'horizontalAlign', 'center');
-				Set(alive, 'verticalAlign', 'top');
-				Set(alive, 'marginTop', '37px');
-				Set(alive, 'marginLeft', '0px');
-				Set(alive, 'marginRight', '0px');
-				Set(alive, 'height', '14px');
-				Set(alive, 'width', '100%');
-			}
+	for (var team of [['alive-ct', 'alivect', 'right'], ['alive-t', 'alivet', 'left']])
+		for (var box of root.FindChildrenWithClassTraverse(team[0])) {
+			PaintArt(box, team[1]);
+			SetAll(box, {visibility: compact ? 'visible' : 'collapse', opacity: '1.0', width: '50px', height: '53px',
+				horizontalAlign: team[2], verticalAlign: 'top', marginLeft: '3px', marginRight: '3px', paddingTop: '2px',
+				fontFamily: 'Stratum2', fontWeight: 'bold', fontSize: '40px', color: '#ffffff',
+				textShadow: '0px 0px 2px 4.0 #000000', textAlign: 'center'});
+			for (var alive of box.Children())
+				SetAll(alive, {fontFamily: 'Stratum2', fontWeight: 'light', fontSize: '13px', color: '#999999', opacity: '0.57',
+					textShadow: '1px 1px 1px 2.0 #000000', textAlign: 'center', horizontalAlign: 'center', verticalAlign: 'top',
+					marginTop: '36px', marginLeft: '0px', marginRight: '0px', width: '100%', height: '14px', y: '0px'});
 		}
-	}
 };
 
-var TileTeam = function (tile, counter) {
-	for (var at = tile; at && at !== counter; at = at.GetParent()) {
-		if (at.id === 'TeamLargeCT')
-			return 'ct';
-		if (at.id === 'TeamLargeT')
-			return 't';
-	}
-	return null;
-};
-
-var StyleAvatars = function (counter) {
-	var root = TcRoot(counter);
-	if (!root)
+var StyleTile = function (tile, team) {
+	var imageBg = tile.FindChildTraverse('AvatarL__ImageBG');
+	var bar = tile.FindChildTraverse('HealthBar');
+	var skull = tile.FindChildTraverse('Skull');
+	if (!imageBg || !bar || !skull)
 		return;
-	var tiles = root.FindChildrenWithClassTraverse('AvatarLargeSnippet');
-	for (var at = 0; at < tiles.length; ++at) {
-		var tile = tiles[at];
-		var team = TileTeam(tile, root);
-		var imageBg = tile.FindChildTraverse('AvatarL__ImageBG');
-		if (imageBg && team) {
-			Set(imageBg, 'border', '0px solid #00000000');
-			PaintArt(imageBg, team === 'ct' ? 'teamct' : 'teamt',
-				{size: '92% 86%', position: '50% 25%'});
-		}
-		var skull = tile.FindChildTraverse('Skull');
-		if (skull)
-			PaintArt(skull, 'aliveskull');
-	}
+
+	var dead = tile.BHasClass('dead');
+	var kind = tile.BHasClass('Avatar__SpectateTarget') ? 'spectate'
+		: imageBg.BHasClass('Avatar__PlayerOutline--White') ? 'white' : 'plain';
+	var low = bar.BHasClass('Avatar__HealthBar--Red');
+	var friend = skull.BHasClass('Avatar__Skull--Red');
+	var stamp = [team, dead, kind, low, friend, ArtNonce].join('|');
+	if (tile.TcStamp === stamp)
+		return;
+	tile.TcStamp = stamp;
+
+	var look = Teams[team];
+	var frame = Frames[kind];
+
+	SetAll(tile.FindChildTraverse('Visible'), {width: '62px', height: '62px', marginLeft: '-2.25px', marginRight: '-2.25px',
+		horizontalAlign: 'left', overflow: 'noclip'});
+	/* dead: frame + avatar gone, only the skull stays */
+	SetAll(imageBg, {visibility: dead ? 'collapse' : 'visible', width: '85%', height: '58px', backgroundColor: look.fill,
+		border: frame.border || look.border, opacity: '1.0'});
+
+	/* the avatar picture covers this art; a bot has none, so its team emblem shows */
+	var avatar = tile.FindChildTraverse('AvatarImage');
+	PaintArt(avatar, look.art);
+	SetAll(avatar, {width: '100%', height: '100%', margin: frame.avatarMargin, horizontalAlign: 'center', verticalAlign: 'top',
+		brightness: '1.0'});
+
+	SetAll(tile.FindChildTraverse('HealthBarContainer'), {width: frame.barWidth, height: '4px', horizontalAlign: 'left',
+		marginTop: frame.barTop, marginLeft: frame.barLeft, marginRight: '0px', marginBottom: '0px'});
+	bar.RemoveClass('AvatarL__HealthBar'); /* stock additive blend + brightness 10 */
+	SetAll(bar, {height: '100%', opacity: '0.9', backgroundColor: low ? '#EA5151' : '#8fa387'});
+
+	skull.SetImage(ArtUrl('aliveskull'));
+	SetAll(skull, {visibility: 'visible', width: '42px', height: '42px', x: '4.5px', y: '9px', padding: '0px',
+		horizontalAlign: 'left', verticalAlign: 'top', washColor: friend ? '#252525' : '#2F2F2F', opacity: friend ? '0.32' : '0.6'});
+
+	var dot = tile.FindChildTraverse('PlayerColor');
+	PaintArt(dot, 'playercolor', {size: '24px 11px', position: '50% 0%'});
+	SetAll(dot, {border: '0px solid #00000000', width: '24px', height: '15px', y: '-2px', marginRight: '9.5px',
+		horizontalAlign: 'center', verticalAlign: 'top', opacity: '0.9', brightness: '1.4', zIndex: '1'});
+
+	SetAll(tile.FindChildTraverse('Bot'), {width: '40px', height: '40px', x: '-5px', y: '6px', opacity: '0.8'});
+	SetAll(tile.FindChildTraverse('Dominated'), {x: '3px', y: '5px', horizontalAlign: 'left', verticalAlign: 'top'});
+	SetAll(tile.FindChildTraverse('Nemesis'), {x: '10px', y: '8px', horizontalAlign: 'left', verticalAlign: 'top'});
+	SetAll(tile.FindChildTraverse('Sound'), {horizontalAlign: 'left', verticalAlign: 'bottom'});
+	for (var id of ['PlayerLetter', 'PlayerNumber', 'C4', 'DefuseKit'])
+		Set(tile.FindChildTraverse(id), 'visibility', 'collapse');
 };
 
 var CounterApply = function () {
-	if (!runtime.active || contextPanel.SfTeamCounterRuntime !== runtime)
+	var root = contextPanel.FindChildTraverse('HudTeamCounter');
+	if (!root)
 		return;
-	var counter = contextPanel.FindChildTraverse('HudTeamCounter');
-	if (!counter)
-		return;
-	var compact = counter.BHasClass('PlayerCountInsteadOfAvatars');
-	if (counter.BHasClass('counter-compact') !== compact) {
-		if (compact)
-			counter.AddClass('counter-compact');
-		else
-			counter.RemoveClass('counter-compact');
+	StyleScore(root);
+	StyleCompact(root, root.BHasClass('PlayerCountInsteadOfAvatars'));
+	for (var row of [['TeamLargeCT', 'ct'], ['TeamLargeT', 't']]) {
+		var tiles = root.FindChildTraverse(row[0]);
+		if (tiles)
+			for (var tile of tiles.FindChildrenWithClassTraverse('AvatarLargeSnippet'))
+				StyleTile(tile, row[1]);
 	}
-	StyleScore(counter);
-	StyleCompact(counter, compact);
-	StyleAvatars(counter);
-	HideChrome(counter);
+	HideChrome(root);
 };
 
 var CounterTick = function () {
@@ -290,7 +219,11 @@ var CounterTick = function () {
 	try {
 		CounterApply();
 	} catch (error) {
-			}
+		if (!SetFailures.tick) {
+			SetFailures.tick = true;
+			$.Msg('[f_sf] teamcounter: ' + error);
+		}
+	}
 	runtime.timer = $.Schedule(0.25, CounterTick);
 };
 

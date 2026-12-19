@@ -192,7 +192,7 @@ namespace CpuMatch
 {
 	void Setup();
 	bool Ready();
-	// the maker the casts answer like now (this cpu's own until votes say otherwise)
+	// the maker the casts answer like now (AMD until votes say otherwise)
 	const char* Now();
 	const char* Other();
 	void Switch();

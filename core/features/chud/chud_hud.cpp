@@ -604,7 +604,7 @@ namespace
 				if ( !vdata )
 					continue;
 
-				std::string icon = weapon_short_name( vdata );
+				std::string icon = weapon_short_name( entity, vdata );
 				if ( icon.empty( ) )
 					continue;
 				std::string name = icon;

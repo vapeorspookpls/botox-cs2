@@ -1815,6 +1815,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_csgo_crosshair_aspect, 1.f );
 		ADD_VARIABLE( float, m_csgo_crosshair_scale, 1.f );
 		ADD_VARIABLE( bool, m_csgo_crosshair_crisp, true );
+		ADD_VARIABLE( bool, m_csgo_crosshair_linear, true );
 		ADD_VARIABLE( bool, m_csgo_crosshair_additive, true );
 		ADD_VARIABLE( float, m_csgo_crosshair_black, 1.f );
 		ADD_VARIABLE( float, m_csgo_crosshair_vel_sens, 1.f );

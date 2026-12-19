@@ -1386,9 +1386,6 @@
     <ClInclude Include="core\features\movement\jump\jump_common.h">
       <Filter>core\features\movement\jump</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\ladder\climb.h">
-      <Filter>core\features\movement\ladder</Filter>
-    </ClInclude>
     <ClInclude Include="core\features\movement\leg_surf\knobs.h">
       <Filter>core\features\movement\leg_surf</Filter>
     </ClInclude>

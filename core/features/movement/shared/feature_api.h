@@ -76,8 +76,10 @@ namespace MovementInternal
 	// ---- ladder\ ----
 
 	uint8_t MoveTypeNow();
-	// edge jump "on ladders": true = it has the cmd (the slowed climb under the top, the jump on it, a fall off the ladder's end)
+	// edge jump "on ladders": true = it has the cmd (the push off at the top, a fall off the ladder's end)
 	bool LadderEdgeJump(CUserCmd* pCommand, const PreState& pre, bool enabled);
+	// in the air after that push: the climb keys stay out until let go. Goes before every ride; true = it has the cmd
+	bool LadderPushAway(CUserCmd* pCommand, const PreState& pre);
 	void LadderRegrab(CUserCmd* pCommand, const PreState& pre);
 	// Ladder Glide: in the air, a cmd that would catch a ladder flies on without move keys
 	void LadderGlide(CUserCmd* pCommand, const PreState& pre);
@@ -127,7 +129,7 @@ namespace MovementInternal
 	// "performed" signals: the cmd number the trick was actually written into (indicators / sounds read these)
 	extern uint32_t EdgeJumpCommand;
 	extern uint32_t LadderJumpCommand;
-	extern uint32_t LadderTopCommand; // edge jump over a ladder top planned this cmd on your keys: fast ladder / strafers keep out
+	extern uint32_t LadderTopCommand; // pushed off a ladder top, the climb keys are out: fast ladder / strafers keep out
 	extern uint32_t LongJumpCommand;
 	extern uint32_t JumpBugCommand;
 	extern uint32_t CrouchBugCommand;

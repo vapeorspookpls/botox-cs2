@@ -15,6 +15,9 @@ namespace n_skins_econ
 
 	inline bool is_knife_def( std::uint16_t def ) { return def == 41 || def == 42 || def == 59 || ( def >= 500 && def <= 526 ); }
 
+	// "weapon_knife_karambit" for 507, null = no knife we know. huds: our knives keep the stock vdata, its m_szName is the stock knife
+	const char* knife_class( std::uint16_t def );
+
 	// raw paint / sticker kit fields, copied out under SEH
 	struct kit_raw_t {
 		int m_id;

@@ -512,7 +512,6 @@
     <ClInclude Include="core\features\movement\head_surf\head_lips.h" />
     <ClInclude Include="core\features\movement\head_surf\head_policy.h" />
     <ClInclude Include="core\features\movement\jump\jump_common.h" />
-    <ClInclude Include="core\features\movement\ladder\climb.h" />
     <ClInclude Include="core\features\movement\leg_surf\knobs.h" />
     <ClInclude Include="core\features\movement\leg_surf\leg_surf.h" />
     <ClInclude Include="core\features\movement\leg_surf\leg_surf_internal.h" />

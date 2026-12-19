@@ -1,4 +1,5 @@
 #include "skins_econ.h"
+#include "composite_key.h"
 
 #include <algorithm>
 #include <atomic>
@@ -155,10 +156,22 @@ namespace
 			MESSAGE_INFO( "[f_skins] paint build item %p def %u kit %d: g_vColor0-3 appended %d time(s) ( 0 = seed var not seen, colours not applied )",
 			              item, def, kit, appended );
 	}
+
+	// composite request: +0 model handle
+	using hash_fn = std::uint32_t( __fastcall* )( const std::uint64_t*, bool );
+	hash_fn o_hash = nullptr;
+
+	std::uint32_t __fastcall hk_hash( const std::uint64_t* request, bool force )
+	{
+		return n_skins_paint::composite_key( o_hash( request, force ), *request );
+	}
 }
 
 bool n_skins_paint::setup( )
 {
+	// before the colour layout gates: skins need it with colours off too
+	HooksManager::CreateHook( "CompositeMaterialHash", "client.dll", k_composite_hash_sig, false, &o_hash, reinterpret_cast< void* >( hk_hash ) );
+
 	const auto get = []( const char* cls, const char* name, std::uint32_t& out ) {
 		out = SchemaManager::GetOffset( cls, name );
 		if ( !out )

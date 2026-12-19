@@ -11,9 +11,9 @@ Root.hittest = false;
 var MoneyBase = {
 	left: 0,
 	top: 385,
-	width: 250,
-	height: 39,
-	fontSize: 31,
+	width: 256,
+	height: 38,
+	fontSize: 32,
 	rowLeft: 9,
 	iconSize: 28,
 	iconGap: 26,
@@ -56,7 +56,8 @@ MoneyBuyIcon.style.opacity = '0.0';
 
 var MoneyText = $.CreatePanel('Label', MoneyRow, 'MoneyText');
 MoneyText.style.verticalAlign = 'center';
-MoneyText.style.fontFamily = 'Stratum2 Bold Monodigit';
+MoneyText.style.fontFamily = 'Stratum2';
+MoneyText.style.fontWeight = 'bold';
 MoneyText.style.fontSize = MoneyBase.fontSize + 'px';
 MoneyText.style.color = '#ffffffff';
 MoneyText.style.textShadow = '2px 1px 2px 1.0 #000000cc';

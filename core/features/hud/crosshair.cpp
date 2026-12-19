@@ -728,8 +728,8 @@ void n_custom_crosshair::draw_preview( ImDrawList* list, const ImVec2& min, cons
 /* ==== csgo default crosshair ( cl_crosshairstyle 0 / 1 ), botox tf2 hud/crosshair.cpp RenderCsgoPanorama port ====
    panorama crosshair.xml / crosshair.css, placed by CCSGO_HudReticle::UpdateCrosshairUI ( csgo_hudreticle.cpp:894-1010 ).
    sizes are real screen px at any res, only gap / spread are res-scaled.
-   hazard: imgui rtv is unorm, no linear-light add here ( tf2 "linear" option dropped ); black washes take the exact
-   gamma-space equivalent instead, pure black commutes with the curve */
+   panorama blends in linear light: draw through an srgb view of the same target, vertex colors + art decoded to match.
+   no such view ( 10 bit / float target ) = gamma blend, black washes take the exact gamma-space equivalent */
 namespace
 {
 	constexpr float k_cs_pip_offset       = 7.f; /* cppPipDefaultOffset */
@@ -843,11 +843,85 @@ namespace
 		return std::min( acc, 1.f );
 	}
 
-	/* black wash as 8-bit coverage, gamma-space equivalent of csgo's linear-light wash */
-	float cs_wash_alpha( const float a255, const float black )
+	/* black wash as 8-bit coverage. soften = linear light wanted but not available: its gamma-space equivalent */
+	float cs_wash_alpha( const float a255, const float black, const bool soften )
 	{
 		const float a = std::clamp( a255 * std::clamp( black, 0.f, 1.f ) / 255.f, 0.f, 1.f );
-		return ( 1.f - std::pow( 1.f - a, 1.f / 2.2f ) ) * 255.f;
+		return ( soften ? 1.f - std::pow( 1.f - a, 1.f / 2.2f ) : a ) * 255.f;
+	}
+
+	int cs_to_linear8( const int c8 )
+	{
+		const float c = c8 / 255.f;
+		return static_cast< int >( ( c <= 0.04045f ? c / 12.92f : std::pow( ( c + 0.055f ) / 1.055f, 2.4f ) ) * 255.f + 0.5f );
+	}
+
+	/* caller releases. made per use: a kept view pins the backbuffer and ResizeBuffers fails */
+	ID3D11RenderTargetView* cs_srgb_view( const dx11_backend_t* bd, ID3D11RenderTargetView* target )
+	{
+		if ( !bd || !bd->m_device || !target )
+			return nullptr;
+		D3D11_RENDER_TARGET_VIEW_DESC desc{ };
+		target->GetDesc( &desc );
+		if ( desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM )
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		else if ( desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM )
+			desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+		else
+			return nullptr;
+
+		ID3D11Resource* resource = nullptr;
+		target->GetResource( &resource );
+		ID3D11RenderTargetView* view = nullptr;
+		if ( FAILED( bd->m_device->CreateRenderTargetView( resource, &desc, &view ) ) )
+			view = nullptr;
+		resource->Release( );
+		return view;
+	}
+
+	bool cs_linear_ok( )
+	{
+		const dx11_backend_t* bd = backend( );
+		if ( !bd || !bd->m_context )
+			return false;
+		ID3D11RenderTargetView* target = nullptr;
+		bd->m_context->OMGetRenderTargets( 1, &target, nullptr );
+		ID3D11RenderTargetView* view = cs_srgb_view( bd, target );
+		const bool ok                = view != nullptr;
+		if ( view )
+			view->Release( );
+		if ( target )
+			target->Release( );
+		return ok;
+	}
+
+	/* held only between the two callbacks of one draw list */
+	ID3D11RenderTargetView* s_cs_target = nullptr;
+	ID3D11DepthStencilView* s_cs_depth  = nullptr;
+
+	void cs_linear_on( const ImDrawList*, const ImDrawCmd* )
+	{
+		dx11_backend_t* bd = backend( );
+		if ( !bd || !bd->m_context )
+			return;
+		bd->m_context->OMGetRenderTargets( 1, &s_cs_target, &s_cs_depth );
+		if ( ID3D11RenderTargetView* view = cs_srgb_view( bd, s_cs_target ) ) {
+			bd->m_context->OMSetRenderTargets( 1, &view, s_cs_depth );
+			view->Release( );
+		}
+	}
+
+	void cs_linear_off( const ImDrawList*, const ImDrawCmd* )
+	{
+		dx11_backend_t* bd = backend( );
+		if ( bd && bd->m_context && s_cs_target )
+			bd->m_context->OMSetRenderTargets( 1, &s_cs_target, s_cs_depth );
+		if ( s_cs_target )
+			s_cs_target->Release( );
+		if ( s_cs_depth )
+			s_cs_depth->Release( );
+		s_cs_target = nullptr;
+		s_cs_depth  = nullptr;
 	}
 
 	/* ---- atlas: pip 5x13, circle 7x7, black pip 1x7, 2px clamp border each, baked at integer prescale n ---- */
@@ -861,7 +935,7 @@ namespace
 	ID3D11Device* s_cs_dev            = nullptr;
 	ID3D11SamplerState* s_cs_point    = nullptr;
 	ID3D11BlendState* s_cs_normal     = nullptr;
-	bool s_cs_tried                   = false;
+	bool s_cs_tried = false, s_cs_linear = false;
 	int s_cs_dim = 32, s_cs_n = 0;
 
 	/* linear at scale > 1 smears a texel over `scale` px; bake the enlarging with a sharp bilinear instead, crisp = raw art */
@@ -947,20 +1021,21 @@ namespace
 	}
 
 	/* rebake before any AddImage of this frame, so no draw list holds the dropped srv */
-	bool cs_ensure_atlas( const int want_n )
+	bool cs_ensure_atlas( const int want_n, const bool linear )
 	{
 		dx11_backend_t* bd = backend( );
 		if ( !bd || !bd->m_device )
 			return false;
-		if ( s_cs_dev != bd->m_device || ( s_cs_tried && want_n != s_cs_n ) )
+		if ( s_cs_dev != bd->m_device || ( s_cs_tried && ( want_n != s_cs_n || linear != s_cs_linear ) ) )
 			cs_release_atlas( );
 		if ( s_cs_tried )
 			return s_cs_srv != nullptr;
 
-		s_cs_tried = true;
-		s_cs_dev   = bd->m_device;
-		s_cs_n     = want_n;
-		s_cs_dim   = cs_layout_atlas( want_n );
+		s_cs_tried  = true;
+		s_cs_linear = linear;
+		s_cs_dev    = bd->m_device;
+		s_cs_n      = want_n;
+		s_cs_dim    = cs_layout_atlas( want_n );
 
 		std::vector< unsigned int > bits( static_cast< std::size_t >( s_cs_dim ) * s_cs_dim, 0u );
 		unsigned char* raw = reinterpret_cast< unsigned char* >( bits.data( ) );
@@ -974,7 +1049,7 @@ namespace
 		desc.Height           = s_cs_dim;
 		desc.MipLevels        = 1;
 		desc.ArraySize        = 1;
-		desc.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+		desc.Format           = linear ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
 		desc.SampleDesc.Count = 1;
 		desc.Usage            = D3D11_USAGE_IMMUTABLE;
 		desc.BindFlags        = D3D11_BIND_SHADER_RESOURCE;
@@ -1205,16 +1280,23 @@ namespace
 				b = 0x21;
 			}
 		}
+		const bool want_linear = GET_VARIABLE( g_variables.m_csgo_crosshair_linear, bool );
+		const bool linear      = want_linear && cs_linear_ok( );
+		if ( linear ) {
+			r = cs_to_linear8( r );
+			g = cs_to_linear8( g );
+			b = cs_to_linear8( b );
+		}
 		const float a_mul  = col_var[ 3 ] / 255.f;
 		const ImU32 lit    = IM_COL32( r, g, b, static_cast< int >( 255.f * a_mul + 0.5f ) );
 		const float pip_a  = a_mul * k_cs_pip_opacity;
 		const ImU32 pip    = IM_COL32( r, g, b, static_cast< int >( 255.f * pip_a + 0.5f ) );
-		const float bpip_a = cs_wash_alpha( k_cs_black_pip_wash, black );
-		const float circ_a = cs_wash_alpha( k_cs_circle_wash, black );
+		const float bpip_a = cs_wash_alpha( k_cs_black_pip_wash, black, want_linear && !linear );
+		const float circ_a = cs_wash_alpha( k_cs_circle_wash, black, want_linear && !linear );
 		const ImU32 bpip   = IM_COL32( 0, 0, 0, static_cast< int >( bpip_a + 0.5f ) );
 		const ImU32 circ   = IM_COL32( 0, 0, 0, static_cast< int >( circ_a + 0.5f ) );
 
-		const bool tex        = cs_ensure_atlas( cs_want_n( s, crisp ) );
+		const bool tex        = cs_ensure_atlas( cs_want_n( s, crisp ), linear );
 		const float pip_off   = ( gap + k_cs_pip_offset ) * s;
 		const float black_off = ( gap + k_cs_black_pip_offset ) * s;
 		/* arm aspect stretches the 13 ( length ) axis, inner edge stays put */
@@ -1228,6 +1310,8 @@ namespace
 
 		/* pips / arcs / dot = SRGBadditive; off = plain alpha so a bright pick keeps its hue */
 		const ImDrawCallback lit_cb = additive ? cs_add : cs_normal;
+		if ( linear )
+			dl->AddCallback( cs_linear_on, nullptr );
 		dl->AddCallback( lit_cb, crisp_tag );
 
 		if ( pips )
@@ -1275,6 +1359,8 @@ namespace
 		/* dot = panel background-color: opaque, additive, 1px */
 		dl->AddCallback( lit_cb, crisp_tag );
 		dl->AddRectFilled( ImVec2( cx - 0.5f * s, cy - 0.5f * s ), ImVec2( cx + 0.5f * s, cy + 0.5f * s ), lit );
+		if ( linear )
+			dl->AddCallback( cs_linear_off, nullptr );
 		dl->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
 	}
 }

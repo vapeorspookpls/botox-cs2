@@ -48,6 +48,7 @@ namespace
 	/* view proj read while this frame records ( the hud point replays later, the game thread may be on the next frame by then ) */
 	float g_view_proj[ k_targets ][ 4 ][ 4 ]{ };
 	bool g_view_proj_ok[ k_targets ]{ };
+	n_vp_sky::scope_t g_scope[ k_targets ]{ };
 	std::atomic< unsigned > g_next{ 0 };
 
 	int mark_slot( const D3D11_RECT& r )
@@ -135,7 +136,8 @@ namespace
 			if ( matrix )
 				std::memcpy( g_view_proj[ index ], *matrix, sizeof( g_view_proj[ index ] ) );
 			g_view_proj_ok[ index ] = matrix != nullptr;
-			put_target( index, rtv ); /* publishes the matrix above */
+			g_scope[ index ]        = n_vp_sky::take_scope( );
+			put_target( index, rtv ); /* publishes the matrix + scope above */
 
 			rect_t mark{ k_mark_x, k_mark_y - index, k_mark_w, k_mark_h };
 			reinterpret_cast< void( __fastcall* )( void*, int, rect_t* ) >( scissors )( context, 1, &mark );
@@ -170,7 +172,7 @@ namespace
 		n_scene_depth::own( true );
 		/* live sky first: the back of the scene, every later pass takes it along */
 		if ( n_vp_sky::wanted( ) )
-			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr, g_scope[ slot ] );
 		n_fx::gpu_mark( "live sky" );
 		/* everything below rebuilds world points from depth */
 		if ( g_view_proj_ok[ slot ] ) {

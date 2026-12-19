@@ -122,7 +122,9 @@ void CpuMatch::Setup()
 		return;
 	}
 	Hooked = true;
-	MESSAGE_INFO("[cpu match] ready: this cpu answers rsqrtps like %s", isAmd ? "AMD" : isIntel ? "Intel" : "neither table (taken for an Intel)");
+	// every online server voted AMD (182 of 182, 12-18): an Intel client starts as AMD, else its first rides fall until 3 votes are in
+	Swap = Own != cpu_match::AMD;
+	MESSAGE_INFO("[cpu match] ready: this cpu answers rsqrtps like %s, wall casts start as %s", isAmd ? "AMD" : isIntel ? "Intel" : "neither table (taken for an Intel)", Now());
 }
 
 bool CpuMatch::Ready() { return Hooked; }

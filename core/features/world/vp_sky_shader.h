@@ -448,6 +448,46 @@ float3 amphs_live_bolt(float3 d, float3 fdir, float seed, float px)
 }
 )";
 
+	/* 1:1 from the game's legacy_sniper_scope_pc_50_ps bytecode: lens bend, color split, vignette, round mask, cross lines.
+	   c24 = on, k ( 2 x inaccuracy, 0..1 ), bob px. c25 = line width, spread gap */
+	inline constexpr char k_scope[] = R"(
+#define scope_row c24
+#define scope_row2 c25
+
+float scope_smooth(float x) { x = saturate(x); return x * x * (3.0 - 2.0 * x); }
+
+float scope_lines(float2 p, float2 size, float k)
+{
+    float2 c = size * 0.5 + 0.25 - 4.0 * k * scope_row.zw;
+    float2 q = abs(p - c);
+    float half_w = max(scope_row2.x * 0.5, 0.5);
+    float soft = k * size.y * 0.1 + 0.25;
+    float cross = scope_smooth((q.x - half_w) / soft) * scope_smooth((q.y - half_w) / soft);
+    if (scope_row2.y <= 0.0) return cross;
+    float2 mid = fmod(scope_row2.x, 2.0) >= 1.0 ? c + 0.25 : c - 0.25;
+    float gap = scope_smooth((scope_row2.y + 0.5 - length(p - mid)) * 2.0);
+    return lerp(min(gap * 0.5 + cross, 1.0) + gap * 0.03, cross, scope_smooth(k * 50.0));
+}
+
+/* uv the lens reads per channel, returns light left of the picture ( linear ) */
+float scope_lens(float2 p, float2 size, out float2 r, out float2 g, out float2 b)
+{
+    float k = scope_row.y;
+    float2 uv = p / size;
+    float2 v = (uv - 0.5) * float2(size.x / size.y, 1.0) + 1.2 * scope_row.zw / size.y;
+    float l = max(length(v), 1e-6);
+    float2 n = v / l;
+    float edge = scope_smooth((l - (0.385 - 0.045 * k)) * 25.0);
+    uv += n * (pow(l, 6.0) + 0.05 * edge * edge * edge);
+    n *= sqrt(scope_smooth((l - 0.05) / 0.95));
+    r = saturate(uv - n * 0.0075);
+    g = saturate(uv - n * 0.01);
+    b = saturate(uv - n * 0.0125);
+    float light = scope_smooth((0.55 - l) / 0.35) * scope_smooth((0.425 - 0.045 * k - l) / 0.03);
+    return light * lerp(1.0, scope_lines(p, size, k), 1.0 - 0.7 * pow(max(k, 1e-6), 0.3));
+}
+)";
+
 	/* px comes in from main: the gradient ops run before the sky branch */
 	inline constexpr char k_main[] = R"(
 float3 amphs_live_apply(float3 base, float3 d, float px)
@@ -525,12 +565,18 @@ float3 linear_to_srgb(float3 c)
 float4 main(float2 uv:TEXCOORD0, float4 pos:SV_Position):SV_Target
 {
     float4 src = s0.Load(int3(pos.xy, 0));
-    float3 d = amphs_view_dir(pos.xy);
+    /* scope on: the game already drew its lens over the scene, depth is still flat. sky goes through the same lens */
+    bool scoped = scope_row.x > 0.5;
+    float2 uv_r = uv, uv_g = uv, uv_b = uv;
+    float light = 1.0;
+    if (scoped) light = scope_lens(pos.xy, 1.0 / amphs_vp.zw, uv_r, uv_g, uv_b);
+    float3 d = amphs_view_dir(scoped ? uv_g / amphs_vp.zw : pos.xy);
     float px = clamp(max(length(ddx(d)), length(ddy(d))), 1e-4, 0.02);
-    float cover = sky_cover(uv);
-    if (cover <= 0.0) return src;
+    float3 cover = sky_cover(uv_g);
+    if (scoped) cover.rb = float2(sky_cover(uv_r), sky_cover(uv_b));
+    if (light <= 0.0 || max(cover.r, max(cover.g, cover.b)) <= 0.0) return src;
     float3 hdr = amphs_sanitize(amphs_live_apply(0.0, d, px)) * c7.x;
-    return float4(lerp(src.rgb, linear_to_srgb(aces_fitted(hdr)), cover), src.a);
+    return float4(lerp(src.rgb, linear_to_srgb(aces_fitted(hdr) * light), cover), src.a);
 }
 )";
 }

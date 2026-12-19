@@ -954,6 +954,8 @@ static void LogMisprediction(uint32_t label, const exact_start::Start& got, cons
 		NewestLabel - label, (flags & 1) ? "on the ground" : "in the air", duck, modifier, health, substitutes, known);
 }
 
+namespace MovementInternal { extern bool RiseBugActive; }
+
 static void CpuVote(int vote, uint32_t cmd)
 {
 	if (!vote)
@@ -980,7 +982,9 @@ void Prediction::CpuTest(CUserCmd* pCmd)
 	// a held tick falls 6.25 u/s or a little more (half a tick of gravity), a free one 12.5 more than the last
 	const PredictedState now = Capture(pawn);
 	uint32_t serverCommand, words[12];
-	if (!now.Valid || (now.Flags & 1) || now.Velocity.z > 0.f || now.Velocity.z < -10.f || ServerPlayerOf(pawn, serverCommand, words))
+	const bool held = now.Velocity.z <= 0.f && now.Velocity.z >= -10.f;
+	// a risebug climbs: never a held tick, its wall casts split the same way
+	if (!now.Valid || (now.Flags & 1) || (!held && !MovementInternal::RiseBugActive) || ServerPlayerOf(pawn, serverCommand, words))
 		return;
 	static std::vector<CUserCmd*> before;
 	if (!RunCommandTrial::Ready() || RunCommandTrial::Running() || !RunCommandTrial::CommandStart(controller, pawn, pCmd, {}) ||

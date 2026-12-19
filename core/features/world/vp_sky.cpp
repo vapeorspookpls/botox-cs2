@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <numbers>
 #include <string>
 
@@ -24,7 +25,9 @@ namespace
 		k_row_depth,
 		k_row_out,
 		k_row_live,
-		k_rows = k_row_live + 16
+		k_row_scope = k_row_live + 16,
+		k_row_scope2,
+		k_rows
 	};
 
 	enum e_live : int {
@@ -38,7 +41,7 @@ namespace
 	constexpr float k_sky_epsilon = 1e-6f;
 
 	const std::string k_shader =
-		std::string( n_vp_sky_shader::k_head ) + n_vp_sky_shader::k_layers + n_vp_sky_shader::k_meteors + n_vp_sky_shader::k_main;
+		std::string( n_vp_sky_shader::k_head ) + n_vp_sky_shader::k_layers + n_vp_sky_shader::k_meteors + n_vp_sky_shader::k_scope + n_vp_sky_shader::k_main;
 	const std::string k_shader_ms = "#define MS 1\n" + k_shader;
 
 	/* render thread */
@@ -59,6 +62,10 @@ namespace
 	/* game thread writes, any thread reads */
 	std::atomic< float > g_sun[ 3 ]{ };
 	std::atomic< long long > g_sun_ms{ 0 };
+
+	std::mutex g_scope_lock;
+	n_vp_sky::scope_t g_scope{ };
+	int g_scope_age = 0;
 
 	/* game thread */
 	struct light_find_t {
@@ -406,8 +413,25 @@ void n_vp_sky::on_level_shutdown( )
 
 void n_vp_sky::restore( ) { dome_frame( true ); }
 
+void n_vp_sky::on_scope( const scope_t& scope )
+{
+	std::lock_guard lock( g_scope_lock );
+	g_scope     = scope;
+	g_scope_age = 0;
+}
+
+/* the game skips its layer builder when no post fx is on, so nobody says "scope off": value dies by age.
+   2 frames, the builder may already be one frame ahead of the recording */
+n_vp_sky::scope_t n_vp_sky::take_scope( )
+{
+	std::lock_guard lock( g_scope_lock );
+	if ( g_scope.m_on && ++g_scope_age > 2 )
+		g_scope = { };
+	return g_scope;
+}
+
 /* render thread at the hud point, lock held */
-bool n_vp_sky::run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] )
+bool n_vp_sky::run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const scope_t& scope )
 {
 	const float dt = tick( );
 
@@ -446,6 +470,14 @@ bool n_vp_sky::run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] )
 		block[ k_row_depth ][ 2 ] = g_sky_z;
 		block[ k_row_depth ][ 3 ] = sign;
 		block[ k_row_out ][ 0 ]   = 1.f;
+		if ( scope.m_on ) {
+			block[ k_row_scope ][ 0 ]  = 1.f;
+			block[ k_row_scope ][ 1 ]  = clampf( scope.m_inaccuracy * 2.f, 0.f, 1.f, 0.f );
+			block[ k_row_scope ][ 2 ]  = clampf( scope.m_bob[ 0 ], -4096.f, 4096.f, 0.f );
+			block[ k_row_scope ][ 3 ]  = clampf( scope.m_bob[ 1 ], -4096.f, 4096.f, 0.f );
+			block[ k_row_scope2 ][ 0 ] = static_cast< float >( std::clamp( scope.m_line_width, 0, 4096 ) );
+			block[ k_row_scope2 ][ 1 ] = static_cast< float >( std::clamp( scope.m_gap, 0, 4096 ) );
+		}
 
 		ID3D11PixelShader* const shader = n_fx::pixel_shader( depth.m_samples > 1 ? k_shader_ms : k_shader );
 		if ( !shader )

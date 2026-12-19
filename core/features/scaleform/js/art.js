@@ -1,10 +1,10 @@
 var ArtFiles = {
 	noticebar: 'notice_bar.png', topleft: 'moi_topleft.png',
 	alivect: 'alive_ct.png', alivet: 'alive_t.png', aliveskull: 'alive_skull.png',
-	teamct: 'team_ct.png', teamt: 'team_t.png',
+	teamct: 'team_ct.png', teamt: 'team_t.png', playercolor: 'player_color.png',
 	weaponplate: 'moi_weapon_plate.png', ammoplate: 'moi_ammo_plate.png',
 	hpplate: 'moi_hp_plate.png', hpredplate: 'moi_hp_red.png', armorplate: 'moi_armor_plate.png',
-	hpicon: 'hp_icon.png', armoricon: 'armor_icon.png', helmeticon: 'helmet_icon.png',
+	hpicon: 'moi_hp.png', armoricon: 'moi_armor.png', helmeticon: 'moi_helmet.png',
 	killbadge: 'kill_badge.png', winpanelct: 'win_ct.png', winpanelt: 'win_t.png',
 	alerticon: 'moi_alert.png', alertinfo: 'moi_alertinfo.png', alertflash: 'moi_alertflash.png',
 	moneyplate: 'moi_money.png', kfheadshot: 'moi_headshot.png', kfpenetrate: 'moi_penetrate.png',
@@ -48,7 +48,7 @@ var ArtPlateAlpha = function () {
 	return (typeof PlateAlphaValue === 'number' && isFinite(PlateAlphaValue)) ? String(PlateAlphaValue) : '1.0';
 };
 
-var StatusPlateHeight = 55;
+var StatusPlateHeight = 63; /* moi bgHeight */
 
 var ArtUrl = function (token) {
 	return 'file://{hud}/' + (ArtFiles[token] || token);

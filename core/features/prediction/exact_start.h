@@ -147,11 +147,9 @@ namespace exact_start
 			{
 				const Start& known = page.Starts[i];
 				const float origin = Off(known.Origin, start.Origin), velocity = Off(known.Velocity, start.Velocity);
-				// per axis: within a step, or the node's snapped copy of it (cell tops snap up to 1/32)
-				bool kept = true;
-				for (int k = 0; k < 3; ++k)
-					kept = kept && (std::fabs(known.Origin[k] - start.Origin[k]) <= ORIGIN_STEP || start.Origin[k] == Snap(known.Origin[k]));
-				if (kept && velocity <= VELOCITY_STEP && std::fabs(known.Rest - start.Rest) <= REST_STEP)
+				// Only what the net's rounding makes of it. A hair off (1e-4 u) is another start, the server's or a later version of the cmd
+				// before: taken for rounding, ours came back each snapshot for seconds, and a lip holds on 1e-4 u of gap (log 12-19)
+				if (!(NetRounding(known, start) & ~NOT_REST) && std::fabs(known.Rest - start.Rest) <= REST_STEP)
 				{
 					if (nearest)
 						*nearest = known;

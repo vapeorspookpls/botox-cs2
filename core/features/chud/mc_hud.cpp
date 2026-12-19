@@ -419,7 +419,7 @@ void n_chud_impl::mc_paint( const bool off )
 			void* const vdata          = weapon ? weapon_vdata( weapon ) : nullptr;
 			if ( !vdata )
 				continue;
-			const std::string name = weapon_short_name( vdata );
+			const std::string name = weapon_short_name( weapon, vdata );
 			const bool active      = handles[ i ] == s.m_weapon_handle;
 			const int slot         = weapon_gear_slot( vdata );
 
@@ -495,7 +495,7 @@ void n_chud_impl::mc_on_death( const int attacker_index, const int victim_index,
 		const std::uint32_t held       = pawn ? active_weapon_handle( pawn ) : 0xFFFFFFFFu;
 		C_BaseEntity* const weapon_ent = held != 0xFFFFFFFFu ? EntitySystem::GetEntityByHandle( C_BaseHandle( held ) ) : nullptr;
 		if ( void* const vdata = weapon_ent ? weapon_vdata( weapon_ent ) : nullptr ) {
-			const std::string held_name = weapon_short_name( vdata );
+			const std::string held_name = weapon_short_name( weapon_ent, vdata );
 			const bool melee            = event_weapon.substr( 0, 5 ) == "knife" || event_weapon == "bayonet";
 			if ( held_name == event_weapon || ( melee && weapon_gear_slot( vdata ) == 2 && held_name != "taser" ) )
 				item = localized( held_name );

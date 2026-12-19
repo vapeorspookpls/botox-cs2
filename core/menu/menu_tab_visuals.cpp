@@ -1246,6 +1246,7 @@ void n_menu::impl_t::tab_visuals( )
 						                    "%.2f" );
 						ImGui::SliderFloat( "scale##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_scale, float ), 0.5f, 8.f, "%.2f" );
 						ImGui::Checkbox( "crisp##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_crisp, bool ) );
+						ImGui::Checkbox( "linear##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_linear, bool ) );
 						ImGui::Checkbox( "additive##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_additive, bool ) );
 						ImGui::SliderFloat( "black##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_black, float ), 0.f, 1.f, "%.2f" );
 						ImGui::SliderFloat( "velocity sens##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_vel_sens, float ), 0.f, 2.f,

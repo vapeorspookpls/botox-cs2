@@ -1,6 +1,7 @@
 #include "chud.h"
 #include "../view/view.h"
 #include "../hud/hud.h"
+#include "../skins/skins_econ.h"
 
 #include <algorithm>
 #include <cstring>
@@ -124,8 +125,10 @@ void* n_chud_impl::weapon_vdata( C_BaseEntity* weapon )
 }
 
 /* CCSWeaponBaseVData m_szName ( CGlobalSymbol = const char* ) */
-std::string n_chud_impl::weapon_short_name( void* vdata )
+std::string n_chud_impl::weapon_short_name( C_BaseEntity* weapon, void* vdata )
 {
+	if ( const char* const knife = n_skins_econ::knife_class( static_cast< std::uint16_t >( weapon_def_index( weapon ) ) ) )
+		return knife + 7;
 	const char* const* name = field< const char* >( vdata, "CCSWeaponBaseVData", "m_szName" );
 	if ( !name || !*name || IsBadStringPtrA( *name, 64 ) )
 		return { };

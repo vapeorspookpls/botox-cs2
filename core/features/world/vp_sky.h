@@ -16,7 +16,17 @@ namespace n_vp_sky
 	/* render thread, f_screen::setup: shader compiles off thread */
 	void preload( );
 	/* render thread at the hud point ( n_fx lock + state guard held ), before ao. view_proj recorded with this frame, nullptr = live. true = drawn */
-	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
+	struct scope_t {
+		bool m_on          = false;
+		float m_inaccuracy = 0.f;
+		float m_bob[ 2 ]{ };
+		int m_line_width = 0, m_gap = 0;
+	};
+	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const scope_t& scope );
+	/* game's sniper lens layer this frame ( view.cpp post fx hook ) */
+	void on_scope( const scope_t& scope );
+	/* recording thread, once per recorded hud point */
+	scope_t take_scope( );
 	/* unload thread under n_fx::g_lock */
 	void release( );
 

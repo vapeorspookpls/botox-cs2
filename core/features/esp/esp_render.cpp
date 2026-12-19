@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "esp.h"
+#include "corner_bar.h"
 #include "esp_weapons.h"
 #include "../../config/variables.h"
 #include "../../renderer/render.h"
@@ -502,50 +503,118 @@ void n_esp::draw_player( const esp_player_t& player, const std::function< bool( 
 	}
 
 	// 7. Health bar
-	if ( GET_VARIABLE( g_variables.m_players_health_bar, bool ) ) {
-		const bool interwebz  = GET_VARIABLE( g_variables.m_players_health_bar_style, int ) == 1;
-		const int bar_side    = interwebz ? bar_side_left : GET_VARIABLE( g_variables.m_players_health_bar_side, int );
+	const bool interwebz_bar = GET_VARIABLE( g_variables.m_players_health_bar, bool ) && GET_VARIABLE( g_variables.m_players_health_bar_style, int ) == 1;
+	const bool side_text     = GET_VARIABLE( g_variables.m_players_health_text, bool ) && GET_VARIABLE( g_variables.m_players_health_text_style, int ) == 1;
+
+	if ( interwebz_bar ) {
+		// interwebz CESP.cpp DrawHealthBox + DrawHeader, same calls same order
+		const int x = static_cast< int >( box.left ), y = static_cast< int >( box.bottom ) + 5;
+		const double w   = static_cast< double >( static_cast< int >( box.right ) - x );
+		const int hp     = static_cast< int >( std::lround( factor * 100.f ) );
+		const int bar_w  = static_cast< int >( 100 * ( w * 0.5 * 0.1 ) * 0.2 ) + 2;
+		const int fill_w = static_cast< int >( hp * ( w * 0.5 * 0.1 ) * 0.2 ) + 2;
+
+		const c_color esp = GET_VARIABLE( g_variables.m_players_health_bar_custom_color, bool )
+		                        ? GET_VARIABLE( g_variables.m_players_health_bar_color, c_color )
+		                    : GET_VARIABLE( g_variables.m_players_box_visibility_colors, bool )
+		                        ? ( player.visible ? GET_VARIABLE( g_variables.m_players_box_visible_color, c_color )
+		                                           : GET_VARIABLE( g_variables.m_players_box_invisible_color, c_color ) )
+		                        : GET_VARIABLE( g_variables.m_players_box_color, c_color );
+
+		const std::uint32_t fill_color = esp.get_u32( alpha );
+		const std::uint32_t dark_color = c_color( static_cast< int >( esp[ 0 ] / 1.5f ), static_cast< int >( esp[ 1 ] / 1.5f ),
+		                                          static_cast< int >( esp[ 2 ] / 1.5f ), static_cast< int >( esp[ 3 ] ) )
+		                                     .get_u32( alpha );
+		const std::uint32_t white = c_color( 255, 255, 255, static_cast< int >( esp[ 3 ] ) ).get_u32( alpha );
+		const std::uint32_t black = GET_VARIABLE( g_variables.m_players_health_bar_bg_color, c_color ).get_u32( alpha );
+
+		const auto fill_rgba = [ & ]( const int px, const int py, const int pw, const std::uint32_t color ) {
+			push_rect_filled( out, ImVec2( static_cast< float >( px ), static_cast< float >( py ) ),
+			                  ImVec2( static_cast< float >( px + pw ), static_cast< float >( py + 1 ) ), color );
+		};
+
+		for ( int i = 0; i < 5; i++ ) {
+			fill_rgba( x - i, y + i, bar_w, black );
+			fill_rgba( x - i, y + i, fill_w, fill_color );
+			fill_rgba( x - 3, y + 3, fill_w, dark_color );
+			fill_rgba( x - 4, y + 4, fill_w, dark_color );
+		}
+
+		fill_rgba( x, y, bar_w, white );
+		fill_rgba( x - 4, y + 5, bar_w, white );
+
+		for ( int i = 0; i < 5; i++ )
+			fill_rgba( x - i, y + i, 1, white );
+		for ( int i = 1; i < 5; i++ )
+			fill_rgba( x + bar_w - i, y + i, 1, white );
+
+		if ( side_text ) {
+			const ImVec2 text_size = measure_text( esp_font_text, hp_text.c_str( ) );
+			push_text( out, esp_font_text, ImVec2( static_cast< float >( x + bar_w + 2 ), y + 3.f - text_size.y * 0.5f ), hp_text,
+			           health_text_color( c_color( 255, 255, 255, 255 ) ).get_u32( alpha ), c_color( 0, 0, 0, 255 ).get_u32( alpha ), 1 );
+		}
+	} else if ( GET_VARIABLE( g_variables.m_players_health_bar, bool ) ) {
+		const int bar_side    = GET_VARIABLE( g_variables.m_players_health_bar_side, int );
 		const bool horizontal = bar_side == bar_side_top || bar_side == bar_side_bottom;
-		const float thick     = interwebz ? 4.f : GET_VARIABLE( g_variables.m_players_health_bar_thickness, float );
-		const bool outline    = interwebz || GET_VARIABLE( g_variables.m_players_health_bar_outline, bool );
+		const float thick     = GET_VARIABLE( g_variables.m_players_health_bar_thickness, float );
+		const bool outline    = GET_VARIABLE( g_variables.m_players_health_bar_outline, bool );
 		const float gap       = outline ? 3.f : 2.f;
 
-		const c_color bar_col = interwebz
-		                            ? c_color( 84, 155, 59, 255 )
-		                            : ( GET_VARIABLE( g_variables.m_players_health_bar_custom_color, bool )
-		                                    ? GET_VARIABLE( g_variables.m_players_health_bar_color, c_color )
-		                                    : c_color::from_hsb( hue, 1.f, 1.f, 1.f ) );
-		const c_color bg_col  = interwebz ? c_color( 45, 45, 45, 190 ) : GET_VARIABLE( g_variables.m_players_health_bar_bg_color, c_color );
+		const c_color bar_col = GET_VARIABLE( g_variables.m_players_health_bar_custom_color, bool )
+		                            ? GET_VARIABLE( g_variables.m_players_health_bar_color, c_color )
+		                            : c_color::from_hsb( hue, 1.f, 1.f, 1.f );
+		const c_color bg_col  = GET_VARIABLE( g_variables.m_players_health_bar_bg_color, c_color );
 
 		if ( bar_side == bar_side_corner ) {
-			const float corner_round = ( std::min )( GET_VARIABLE( g_variables.m_players_health_bar_corner_rounding, float ),
-			                                         ( std::min )( box.width, box.height ) * 0.45f );
-			const float corner_len   = GET_VARIABLE( g_variables.m_players_health_bar_corner_size, float );
-			const int pick           = GET_VARIABLE( g_variables.m_players_health_bar_corner_pick, int );
-			const float leg_x        = box.width * corner_len;
-			const float leg_y        = box.height * corner_len;
-			const std::uint32_t fg   = bar_col.get_u32( alpha );
-			const std::uint32_t bg   = bg_col.get_u32( alpha );
-			const float bg_thick     = outline ? thick + 2.f : thick;
+			const bool box_on = GET_VARIABLE( g_variables.m_players_box, bool );
+			const int left = static_cast< int >( box.left ), top = static_cast< int >( box.top );
+			const int right = static_cast< int >( box.right ), bottom = static_cast< int >( box.bottom );
+			const int box_w = right - left, box_h = bottom - top;
 
-			const auto draw_corner_bar = [ & ]( const float cx, const float cy, const float sx, const float sy ) {
-				const ImVec2 p_h( cx + sx * leg_x * factor, cy );
-				const ImVec2 p_c( cx, cy );
-				const ImVec2 p_v( cx, cy + sy * leg_y * factor );
-				push_line( out, ImVec2( cx + sx * leg_x, cy ), p_c, bg, bg_thick );
-				push_line( out, p_c, ImVec2( cx, cy + sy * leg_y ), bg, bg_thick );
-				push_line( out, p_h, p_c, fg, thick );
-				push_line( out, p_c, p_v, fg, thick );
-				( void )corner_round;
+			const float corner_size = std::clamp( GET_VARIABLE( g_variables.m_players_health_bar_corner_size, float ), 0.1f, 1.f );
+			const float even_arm    = box_on ? static_cast< float >( ( std::min )( box_w / 3, box_h / 5 ) )
+			                                 : static_cast< float >( ( std::min )( box_w, box_h ) ) * corner_size;
+			const bool ride_box = box_on && GET_VARIABLE( g_variables.m_players_box_corner, bool ) && !GET_VARIABLE( g_variables.m_players_box_3d, bool );
+			const float arm_x   = ride_box ? static_cast< float >( box_w / 3 ) : even_arm;
+			const float arm_y   = ride_box ? static_cast< float >( box_h / 5 ) : even_arm;
+
+			const float base_rounding = box_on ? box_rounding
+			                                   : ( std::max )( GET_VARIABLE( g_variables.m_players_health_bar_corner_rounding, float ), 0.f ) *
+			                                         ( std::min )( static_cast< float >( box_h ) / 200.f, 1.f );
+
+			const corner_bar_t bar = build_corner_bar( left, top, right, bottom, arm_x, arm_y, thick, outline, base_rounding,
+			                                           GET_VARIABLE( g_variables.m_players_health_bar_corner_pick, int ), factor );
+
+			const auto push_path = [ & ]( const std::vector< ImVec2 >& path, const std::uint32_t color, const float width ) -> esp_draw_cmd_t& {
+				esp_draw_cmd_t cmd;
+				cmd.type      = e_cmd_type::polyline;
+				cmd.pts       = path;
+				cmd.col1      = color;
+				cmd.thickness = width;
+				return out.emplace_back( std::move( cmd ) );
 			};
-			if ( pick == 0 || pick == 1 )
-				draw_corner_bar( box.left - gap, box.top - gap, 1.f, 1.f );
-			if ( pick == 0 || pick == 2 )
-				draw_corner_bar( box.right + gap, box.top - gap, -1.f, 1.f );
-			if ( pick == 0 || pick == 3 )
-				draw_corner_bar( box.left - gap, box.bottom + gap, 1.f, -1.f );
-			if ( pick == 0 || pick == 4 )
-				draw_corner_bar( box.right + gap, box.bottom + gap, -1.f, -1.f );
+
+			if ( outline )
+				push_path( bar.outer, c_color( 0, 0, 0, 255 ).get_u32( alpha ), thick + 2.f );
+			push_path( bar.track, bg_col.get_u32( alpha ), thick );
+
+			if ( bar.fill.size( ) >= 2 ) {
+				esp_draw_cmd_t& fill = push_path( bar.fill, bar_col.get_u32( alpha ), thick );
+				if ( GET_VARIABLE( g_variables.m_players_health_bar_custom_color, bool ) && GET_VARIABLE( g_variables.m_players_health_bar_gradient, bool ) ) {
+					const float end_a = bar.track.front( ).y, end_b = bar.track.back( ).y;
+					fill.type = e_cmd_type::polyline_gradient;
+					fill.col2 = GET_VARIABLE( g_variables.m_players_health_bar_bottom_color, c_color ).get_u32( alpha );
+					fill.p1.y = ( std::min )( end_a, end_b ) - thick * 0.5f;
+					fill.p2.y = ( std::max )( end_a, end_b ) + thick * 0.5f;
+				}
+			}
+
+			if ( side_text ) {
+				const ImVec2 text_size = measure_text( esp_font_text, hp_text.c_str( ) );
+				push_text( out, esp_font_text,
+				           ImVec2( bar.flip_x ? bar.text_tip.x : bar.text_tip.x - text_size.x, bar.flip_y ? bar.text_tip.y - text_size.y : bar.text_tip.y ),
+				           hp_text, health_text_color( c_color( 255, 255, 255, 255 ) ).get_u32( alpha ), c_color( 0, 0, 0, 255 ).get_u32( alpha ), 1 );
+			}
 		} else {
 			float x1 = box.left, y1 = box.top, x2 = box.right, y2 = box.bottom;
 			if ( bar_side == bar_side_left ) {
@@ -570,7 +639,7 @@ void n_esp::draw_player( const esp_player_t& player, const std::function< bool( 
 			const float fx2 = horizontal ? x1 + ( x2 - x1 ) * factor : x2;
 			const float fy2 = y2;
 
-			if ( !interwebz && GET_VARIABLE( g_variables.m_players_health_bar_gradient, bool ) ) {
+			if ( GET_VARIABLE( g_variables.m_players_health_bar_gradient, bool ) ) {
 				const c_color bot_col = GET_VARIABLE( g_variables.m_players_health_bar_bottom_color, c_color );
 				push_gradient_rect( out, ImVec2( fx1, fy1 ), ImVec2( fx2, fy2 ), bar_col.get_u32( alpha ), bot_col.get_u32( alpha ) );
 			} else {
@@ -584,8 +653,9 @@ void n_esp::draw_player( const esp_player_t& player, const std::function< bool( 
 		}
 	}
 
-	// 8. Health text (interwebz side style)
-	if ( GET_VARIABLE( g_variables.m_players_health_text, bool ) && GET_VARIABLE( g_variables.m_players_health_text_style, int ) == 1 ) {
+	// 8. Health text (side style), interwebz + corner bar draw their own
+	const bool corner_bar = GET_VARIABLE( g_variables.m_players_health_bar, bool ) && GET_VARIABLE( g_variables.m_players_health_bar_side, int ) == bar_side_corner;
+	if ( side_text && !interwebz_bar && !corner_bar ) {
 		const ImVec2 text_size = measure_text( esp_font_small, hp_text.c_str( ) );
 		push_text( out, esp_font_small, ImVec2( box.left - padding[ 0 ] - text_size.x - 2.f, box.top ), hp_text,
 		           health_text_color( c_color( 255, 255, 255, 255 ) ).get_u32( alpha ), c_color( 0, 0, 0, 255 ).get_u32( alpha ), 2 );
@@ -729,6 +799,26 @@ void n_esp::render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t
 		case e_cmd_type::poly_outline: {
 			const ImVec2 pts[ 4 ] = { cmd.p1, cmd.p2, cmd.p3, cmd.p4 };
 			list->AddPolyline( pts, 4, cmd.col1, ImDrawFlags_Closed, cmd.thickness );
+			break;
+		}
+		case e_cmd_type::polyline:
+			list->AddPolyline( cmd.pts.data( ), static_cast< int >( cmd.pts.size( ) ), cmd.col1, ImDrawFlags_None, cmd.thickness );
+			break;
+		case e_cmd_type::polyline_gradient: {
+			const int first_vertex = list->VtxBuffer.Size;
+			list->AddPolyline( cmd.pts.data( ), static_cast< int >( cmd.pts.size( ) ), IM_COL32_WHITE, ImDrawFlags_None, cmd.thickness );
+
+			const ImVec4 top = ImGui::ColorConvertU32ToFloat4( cmd.col1 ), bottom = ImGui::ColorConvertU32ToFloat4( cmd.col2 );
+			const float height = ( std::max )( cmd.p2.y - cmd.p1.y, 1.f );
+
+			for ( int i = first_vertex; i < list->VtxBuffer.Size; ++i ) {
+				ImDrawVert& vertex   = list->VtxBuffer[ i ];
+				const float t        = std::clamp( ( vertex.pos.y - cmd.p1.y ) / height, 0.f, 1.f );
+				const float coverage = static_cast< float >( ( vertex.col >> IM_COL32_A_SHIFT ) & 0xFF ) / 255.f;
+
+				vertex.col = ImGui::ColorConvertFloat4ToU32( ImVec4( top.x + ( bottom.x - top.x ) * t, top.y + ( bottom.y - top.y ) * t,
+				                                                     top.z + ( bottom.z - top.z ) * t, ( top.w + ( bottom.w - top.w ) * t ) * coverage ) );
+			}
 			break;
 		}
 		case e_cmd_type::circle:
