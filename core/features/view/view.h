@@ -41,6 +41,8 @@ namespace n_view
 		void want( bool on, const std::string& value );
 	};
 	std::string convar_string( const char* name );
+	/* game thread: inaccuracy + spread of the held gun, radians; false = unknown */
+	bool weapon_cone( void* weapon, float& total );
 
 	/* aspect changer, every stretch site reads these ( csgo resolution_spoof.h names ) */
 	bool spoof_enabled( );

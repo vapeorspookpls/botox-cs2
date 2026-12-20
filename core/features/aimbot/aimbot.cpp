@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "aimbot.h"
 #include "aim_step.h"
+#include "hit_chance.h"
 #include "grenade_aim.h"
 #include "../../cache/cache.h"
 #include "../../config/variables.h"
@@ -28,7 +29,10 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -48,9 +52,12 @@ namespace
 		case 0: return !g_menu.m_opened;
 		case 1: return down( bind.m_key ) && !blocked;
 		case 2: {
-			static bool was_down = false;
-			static bool on       = false;
-			const bool is_down   = down( bind.m_key );
+			struct toggle_t {
+				bool was_down = false, on = false;
+			};
+			static std::unordered_map< const key_bind_t*, toggle_t > toggles; // one per bind, aim and trigger shared it before
+			auto& [ was_down, on ] = toggles[ &bind ];
+			const bool is_down     = down( bind.m_key );
 			if ( was_down && !is_down && !blocked )
 				on = !on;
 			was_down = is_down;
@@ -269,6 +276,27 @@ namespace
 		return ++s_count <= 64;
 	}
 
+	// one roll per cmd: the 2-5 passes of it share the same flick
+	struct flick_roll_t {
+		std::uint32_t cmd = 0;
+		float share = 1.f, pitch = 1.f, yaw = 1.f, over = 1.f;
+	} g_roll{ };
+
+	void roll_flick( const std::uint32_t cmd )
+	{
+		if ( g_roll.cmd == cmd )
+			return;
+		static std::mt19937 rng{ std::random_device{ }( ) };
+		const auto normal = [ & ]( const float mean, const float dev, const float lo, const float hi ) {
+			return std::clamp( std::normal_distribution< float >{ mean, dev }( rng ), lo, hi );
+		};
+		g_roll.cmd   = cmd;
+		g_roll.share = normal( 1.f, 0.06f, 0.85f, 1.15f );
+		g_roll.pitch = normal( 1.f, 0.02f, 0.95f, 1.05f );
+		g_roll.yaw   = normal( 0.97f, 0.03f, 0.90f, 1.04f );
+		g_roll.over  = std::uniform_real_distribution< float >{ 0.f, 1.f }( rng ) < 0.15f ? normal( 1.2f, 0.08f, 1.05f, 1.4f ) : 1.f;
+	}
+
 	void reset_aim_tracking( )
 	{
 		g_aim_target = g_aim_pending = -1;
@@ -276,53 +304,163 @@ namespace
 	}
 
 	std::chrono::steady_clock::time_point g_trigger_first_hit{ };
-	bool g_trigger_holding = false;
+	int g_trigger_target = -1; // pawn the delay runs on
+	n_aim_step::shot_hold_t g_trigger_shot{ };
 
-	void run_triggerbot( C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, CUserCmd* cmd )
+	void reset_trigger( )
 	{
+		g_trigger_target = -1;
+		g_trigger_shot   = { };
+	}
+
+	n_hit_chance::vec to_vec( const Vector3D& v ) { return { v.x, v.y, v.z }; }
+
+	// menu slot of a hitgroup: head, chest + neck, stomach, arms, legs; -1 = gear and such
+	int trigger_slot( const int group )
+	{
+		switch ( group ) {
+		case 1: return 0;
+		case 2: case 8: return 1;
+		case 3: return 2;
+		case 4: case 5: return 3;
+		case 6: case 7: return 4;
+		default: return -1;
+		}
+	}
+
+	// pawn handle index the shot would hit right now, -1 = don't shoot
+	int trigger_target( C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, const Vector3D& eye, const Vector3D& shot )
+	{
+		Vector3D fwd{ };
+		angle_vectors( shot, fwd );
+		const n_hit_chance::vec origin = to_vec( eye ), dir = to_vec( fwd );
+		const auto& slots    = GET_VARIABLE( g_variables.m_triggerbot_hitboxes, std::vector< bool > );
+		const bool teammates = GET_VARIABLE( g_variables.m_triggerbot_teammates, bool );
+
+		static std::vector< n_esp::esp_hitbox_t > boxes;
+		static std::vector< n_hit_chance::capsule > caps, best_caps;
+		C_CSPlayerPawn* best = nullptr;
+		int best_id = -1, best_group = 0;
+		float best_depth = FLT_MAX;
+
+		for ( const auto& entry : Cache::GetEntitiesFromCache( ) ) {
+			if ( !entry.pBaseEntity || std::strcmp( entry.ClassName, "CCSPlayerController" ) != 0 )
+				continue;
+			auto* ctrl = reinterpret_cast< CCSPlayerController* >( entry.pBaseEntity );
+			if ( ctrl == local_ctrl || !ctrl->GetPawnHandle( ).IsValid( ) )
+				continue;
+			auto* pawn = reinterpret_cast< C_CSPlayerPawn* >( EntitySystem::GetEntityByHandle( ctrl->GetPawnHandle( ) ) );
+			if ( !pawn || pawn == local_pawn || pawn->GetHealth( ) <= 0 || ( !teammates && pawn->GetTeamNum( ) == local_pawn->GetTeamNum( ) ) )
+				continue;
+			CGameSceneNode* node = pawn->GetSceneNode( );
+			if ( !node || read_schema< bool >( node, "CGameSceneNode", "m_bDormant", false ) ||
+			     read_schema< bool >( pawn, "C_CSPlayerPawn", "m_bGunGameImmunity", false ) )
+				continue;
+
+			// hitboxes are read only for bodies near the line
+			const Vector3D feet = node->GetAbsOrigin( );
+			if ( n_hit_chance::ray_segment_distance_sq( origin, dir, n_hit_chance::k_ray_range, to_vec( feet ), to_vec( feet + Vector3D( 0.f, 0.f, 72.f ) ) ) >
+			     64.f * 64.f )
+				continue;
+			if ( !n_esp::hitbox_capsules( pawn, boxes ) )
+				continue;
+			caps.clear( );
+			for ( const auto& box : boxes )
+				caps.push_back( { to_vec( box.a ), to_vec( box.b ), box.radius, box.group } );
+
+			float depth   = 0.f;
+			const int hit = n_hit_chance::first_hit( caps.data( ), static_cast< int >( caps.size( ) ), origin, dir, depth );
+			if ( hit < 0 || depth >= best_depth )
+				continue;
+			best       = pawn;
+			best_id    = ctrl->GetPawnHandle( ).GetEntryIndex( );
+			best_group = caps[ hit ].group;
+			best_depth = depth;
+			best_caps  = caps;
+		}
+
+		const auto wanted = [ & ]( const int group ) {
+			const int slot = trigger_slot( group );
+			return slot >= 0 && slot < static_cast< int >( slots.size( ) ) && slots[ slot ];
+		};
+		if ( !best || !wanted( best_group ) )
+			return -1;
+
+		const Vector3D point = eye + fwd * best_depth;
+		if ( !is_visible( local_pawn, best, eye, point ) ) {
+			if ( !GET_VARIABLE( g_variables.m_triggerbot_autowall, bool ) )
+				return -1;
+			const float dmg = n_esp::wall_damage( local_pawn, eye, point, best_id, best_group );
+			if ( dmg <= 0.f || dmg < static_cast< float >( GET_VARIABLE( g_variables.m_triggerbot_min_damage, int ) ) )
+				return -1;
+		}
+
+		const int need = GET_VARIABLE( g_variables.m_triggerbot_hitchance, int );
+		float cone     = 0.f;
+		if ( need > 0 && n_view::weapon_cone( Globals::ActiveWeapon, cone ) ) {
+			std::erase_if( best_caps, [ & ]( const n_hit_chance::capsule& c ) { return !wanted( c.group ); } );
+			constexpr int k_samples = 128;
+			float xs[ k_samples ], ys[ k_samples ];
+			n_hit_chance::cone( cone, xs, ys, k_samples );
+			const float share = n_hit_chance::share( best_caps.data( ), static_cast< int >( best_caps.size( ) ), origin, shot.x, shot.y, xs, ys, k_samples );
+			if ( share * 100.f < static_cast< float >( need ) )
+				return -1;
+		}
+		return best_id;
+	}
+
+	void press_trigger( CUserCmd* cmd )
+	{
+		write_history( cmd, Vector3D( g_trigger_shot.pitch, g_trigger_shot.yaw, 0.f ) );
+		cmd->SetButton( IN_ATTACK, true );
+		cmd->AddSubtickButton( IN_ATTACK, true, 0.f );
+	}
+
+	// after the aim step, so it tests the angle the shot leaves with
+	void run_triggerbot( C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, CUserCmd* cmd, const std::uint16_t weapon_def )
+	{
+		// later passes of a fired cmd: the weapon already reads as shot, press again at the same angle
+		if ( g_trigger_shot.holds( cmd->CommandNumber ) ) {
+			press_trigger( cmd );
+			return;
+		}
 		if ( !GET_VARIABLE( g_variables.m_triggerbot_enable, bool ) || !key_active( GET_VARIABLE( g_variables.m_triggerbot_key, key_bind_t ) ) ) {
-			g_trigger_holding = false;
+			reset_trigger( );
 			return;
 		}
 
-		Vector3D* view = cmd->GetViewAngles( );
-		if ( !view )
+		const Vector3D* view = cmd->GetViewAngles( );
+		auto* weapon         = Globals::ActiveWeapon;
+		if ( !view || !weapon || is_non_gun( weapon_def ) || cmd->IsHeld( IN_ATTACK ) || weapon->GetClip( ) <= 0 )
 			return;
-
-		const auto hit_ent = trace_shot( local_pawn, Prediction::ShootPosition( cmd ), *view + get_aim_punch( local_pawn ) * 2.f );
-		if ( !hit_ent || !hit_ent->IsEntityPlayer( ) ) {
-			g_trigger_holding = false;
-			return;
-		}
-
-		auto* target = reinterpret_cast< C_CSPlayerPawn* >( hit_ent );
-		if ( target == local_pawn || target->GetHealth( ) <= 0 ) {
-			g_trigger_holding = false;
+		if ( GET_VARIABLE( g_variables.m_triggerbot_scoped_only, bool ) && is_sniper( weapon_def ) &&
+		     !read_schema< bool >( local_pawn, "C_CSPlayerPawn", "m_bIsScoped", false ) ) {
+			reset_trigger( );
 			return;
 		}
-		if ( !GET_VARIABLE( g_variables.m_triggerbot_teammates, bool ) && target->GetTeamNum( ) == local_pawn->GetTeamNum( ) ) {
-			g_trigger_holding = false;
+
+		const Vector3D shot = normalize_angles( *view + get_aim_punch( local_pawn ) * 2.f );
+		const int id        = trigger_target( local_pawn, local_ctrl, Prediction::ShootPosition( cmd ), shot );
+		if ( id < 0 ) {
+			g_trigger_target = -1;
 			return;
 		}
 
 		const auto now = std::chrono::steady_clock::now( );
-		if ( !g_trigger_holding ) {
+		if ( g_trigger_target != id ) {
 			g_trigger_first_hit = now;
-			g_trigger_holding   = true;
+			g_trigger_target    = id;
 		}
-
-		const int delay_ms = GET_VARIABLE( g_variables.m_triggerbot_delay_ms, int );
-		if ( delay_ms > 0 && std::chrono::duration_cast< std::chrono::milliseconds >( now - g_trigger_first_hit ).count( ) < delay_ms )
+		if ( now - g_trigger_first_hit < std::chrono::milliseconds( GET_VARIABLE( g_variables.m_triggerbot_delay_ms, int ) ) )
+			return;
+		if ( weapon->GetNextPrimaryAttackTick( ) > static_cast< int >( local_ctrl->GetTickBase( ) ) )
 			return;
 
-		if ( Globals::ActiveWeapon ) {
-			const int next_tick = Globals::ActiveWeapon->GetNextPrimaryAttackTick( );
-			if ( next_tick > static_cast< int >( local_ctrl->GetTickBase( ) ) )
-				return;
-		}
-
-		cmd->SetButton( IN_ATTACK, true );
-		cmd->AddSubtickButton( IN_ATTACK, true, 0.f );
+		g_trigger_shot.take( cmd->CommandNumber, 1.f, true, view->x, view->y );
+		press_trigger( cmd );
+		static int logged = 0;
+		if ( ++logged <= 32 )
+			MESSAGE_INFO( "[triggerbot] shot: cmd %u target %d", cmd->CommandNumber, id );
 	}
 }
 
@@ -387,6 +525,8 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 	// Mori target switch: keep the tracked pawn while another waits out the delay
 	struct cand_t {
 		float fov            = FLT_MAX;
+		float damage         = -1.f;
+		bool kill            = false;
 		Vector3D ang         = { };
 		C_CSPlayerPawn* pawn = nullptr;
 		int id               = -1;
@@ -412,10 +552,13 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 			continue;
 		if ( !teammates && pawn->GetTeamNum( ) == local_team )
 			continue;
+		if ( read_schema< bool >( pawn, "C_CSPlayerPawn", "m_bGunGameImmunity", false ) )
+			continue;
 
 		Vector3D centers[ 4 ]{ };
 		const std::uint32_t have = n_esp::hitbox_centers( pawn, k_bone_names, 4, centers );
 		const int id             = ctrl->GetPawnHandle( ).GetEntryIndex( );
+		cand_t point{ };
 
 		auto try_bone = [ & ]( const int slot ) {
 			Vector3D pos{ };
@@ -429,28 +572,30 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 			const bool retain = id == s_target && angle_fov( *active_view, ang ) <= max_fov;
 			if ( fov > max_fov && !retain )
 				return;
-			if ( fov >= best.fov && ( id != s_target || fov >= tracked.fov ) )
-				return;
 			// botox csgo passes_gate: seen, else autowall + min damage through the wall ( autowall alone also gates )
-			const bool vis = is_visible( local_pawn, pawn, local_eye, pos );
+			const bool vis  = is_visible( local_pawn, pawn, local_eye, pos );
+			const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, id, k_hitgroups[ slot ] );
 			if ( ( vis_check || autowall ) && !vis ) {
 				++blocked;
 				if ( !autowall )
 					return;
-				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, id, k_hitgroups[ slot ] );
 				if ( dmg <= 0.f || dmg < static_cast< float >( min_damage ) )
 					return;
 			}
-			const cand_t c{ fov, ang, pawn, id, vis };
-			if ( fov < best.fov )
-				best = c;
-			if ( id == s_target && fov < tracked.fov )
-				tracked = c;
+			if ( n_aim_step::better_point( dmg, fov, point.damage, point.fov ) )
+				point = { fov, dmg, dmg >= static_cast< float >( pawn->GetHealth( ) ), ang, pawn, id, vis };
 		};
 
 		for ( int s = 0; s < 4; ++s )
 			if ( hitbox_mask & ( 1u << s ) )
 				try_bone( s );
+
+		if ( !point.pawn )
+			continue;
+		if ( id == s_target )
+			tracked = point;
+		if ( !best.pawn || n_aim_step::better_target( point.kill, point.damage, point.fov, best.kill, best.damage, best.fov ) )
+			best = point;
 	}
 
 	const auto now = std::chrono::steady_clock::now( );
@@ -506,9 +651,11 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 		float dt = g_aim_last_step.time_since_epoch( ).count( ) ? std::chrono::duration< float >( now - g_aim_last_step ).count( ) : 1.f / 64.f;
 		dt              = std::clamp( dt, 0.f, 0.1f );
 		g_aim_last_step = now;
-		const float alpha = n_aim_step::share( smooth, dt );
-		final_ang.x += ( target.x - active_view->x ) * alpha;
-		final_ang.y += normalize_yaw( target.y - active_view->y ) * alpha;
+		roll_flick( cmd->CommandNumber );
+		const float alpha = n_aim_step::eased_share( smooth, off_before, dt, g_roll.share );
+		const float over  = off_before > 0.3f && off_before < 2.f ? g_roll.over : 1.f;
+		final_ang.x += ( target.x - active_view->x ) * alpha * g_roll.pitch * over;
+		final_ang.y += normalize_yaw( target.y - active_view->y ) * alpha * g_roll.yaw * over;
 		final_ang = normalize_angles( final_ang );
 	} else {
 		final_ang = target;
@@ -549,14 +696,17 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		return;
 
 	n_grenade_aim::latch( cmd );
-	run_triggerbot( local_pawn, local_ctrl, cmd );
-
-	if ( !GET_VARIABLE( g_variables.m_aimbot_enable, bool ) )
-		return;
 
 	std::uint16_t weapon_def = 0;
 	if ( Globals::ActiveWeapon )
 		weapon_def = reinterpret_cast< C_BaseEntity* >( Globals::ActiveWeapon )->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( );
+
+	const bool enabled = GET_VARIABLE( g_variables.m_aimbot_enable, bool );
+	if ( !enabled ) {
+		run_triggerbot( local_pawn, local_ctrl, cmd, weapon_def );
+		return;
+	}
+
 	const bool fire = run_aim( cmd, local_pawn, local_ctrl, weapon_def );
 	// the game rebuilds the cmd 2-5 times: later passes have the shot's own recoil in, and may have lost the key or target
 	if ( g_shot.holds( cmd->CommandNumber ) )
@@ -566,18 +716,19 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		cmd->SetButton( IN_ATTACK, true );
 		cmd->AddSubtickButton( IN_ATTACK, true, 0.f );
 	}
+	run_triggerbot( local_pawn, local_ctrl, cmd, weapon_def );
 }
 
 void f_aimbot::on_event( void*, const char* ) { }
 void f_aimbot::on_level_init( const char* )
 {
-	g_trigger_holding = false;
-	g_shot            = { };
+	reset_trigger( );
+	g_shot = { };
 	reset_aim_tracking( );
 	n_grenade_aim::reset( );
 }
 void f_aimbot::on_level_shutdown( )
 {
-	g_trigger_holding = false;
+	reset_trigger( );
 	n_grenade_aim::reset( );
 }

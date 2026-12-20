@@ -430,6 +430,11 @@ namespace n_variables
 		ADD_VARIABLE( key_bind_t, m_triggerbot_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( int, m_triggerbot_delay_ms, 0 );
 		ADD_VARIABLE( bool, m_triggerbot_teammates, false );
+		ADD_VARIABLE_VECTOR( bool, 5, m_triggerbot_hitboxes, true );
+		ADD_VARIABLE( int, m_triggerbot_hitchance, 60 );
+		ADD_VARIABLE( bool, m_triggerbot_autowall, false );
+		ADD_VARIABLE( int, m_triggerbot_min_damage, 20 );
+		ADD_VARIABLE( bool, m_triggerbot_scoped_only, true );
 
 		ADD_VARIABLE( bool, m_grenade_aim, false );
 		ADD_VARIABLE( key_bind_t, m_grenade_aim_key, key_bind_t( 0, 1 ) );
@@ -1978,6 +1983,17 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_pixel_finder_headsurfs_color, c_color( 0, 255, 0, 255 ) );
 		ADD_VARIABLE( bool, m_pixel_finder_length, true );
 		ADD_VARIABLE( bool, m_mv_head_surf_turn, false ); /* appended 12-16: hs "change direction" */
+		/* appended 12-20: celerity / velocity / murky / nonagon. flags = e_wm_part, x / y -1 = donor slot */
+		ADD_VARIABLE( int, m_watermark_celerity_flags, 84 );
+		ADD_VARIABLE( int, m_watermark_velocity_flags, 127 );
+		ADD_VARIABLE( int, m_watermark_murky_flags, 0 );
+		ADD_VARIABLE( int, m_watermark_nonagon_flags, 68 );
+		ADD_VARIABLE( int, m_watermark_celerity_x, -1 );
+		ADD_VARIABLE( int, m_watermark_celerity_y, -1 );
+		ADD_VARIABLE( int, m_watermark_nonagon_x, -1 );
+		ADD_VARIABLE( int, m_watermark_nonagon_y, -1 );
+		ADD_VARIABLE( bool, m_spectators_list_free_pos, false );
+		ADD_VARIABLE( bool, m_spectators_velocity_avatars, true );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace
 {
@@ -20,7 +21,23 @@ namespace
 
 	const char k_composite_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{return float4(tex2D(s0,uv).rgb,1)*c0;}";
 
+	/* celerity / velocity dual kawase ( both ship the same pair, read from their bytecode ), c0.xy = source texel */
+	const char k_kawase_down_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{float2 h=c0.xy*0.5;"
+	                                    "return (tex2D(s0,uv)*4+tex2D(s0,uv-h)+tex2D(s0,uv+h)"
+	                                    "+tex2D(s0,uv+float2(h.x,-h.y))+tex2D(s0,uv+float2(-h.x,h.y)))/8;}";
+
+	const char k_kawase_up_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{float2 t=c0.xy,h=t*0.5;"
+	                                  "return (tex2D(s0,uv+float2(t.x,0))+tex2D(s0,uv-float2(t.x,0))+tex2D(s0,uv+float2(0,t.y))+tex2D(s0,uv-float2(0,t.y))"
+	                                  "+(tex2D(s0,uv+h)+tex2D(s0,uv-h)+tex2D(s0,uv+float2(h.x,-h.y))+tex2D(s0,uv+float2(-h.x,h.y)))*2)/12;}";
+
+	/* runs on imgui's own geometry: alpha = its edge aa, colour by screen pixel so dpi / aspect moved vertices still match */
+	const char k_panel_shader[] = "#undef COLOR0\n"
+	                              "float4 main(float4 pos:SV_POSITION,float4 col:COLOR0,float2 uv:TEXCOORD0):SV_Target{"
+	                              "float2 size;s2.GetDimensions(size.x,size.y);return float4(s1.SampleLevel(fx_linear,pos.xy/size,0).rgb,col.a);}";
+
 	n_fx::target_t g_full{ };
+	n_fx::target_t g_panel[ 4 ]{ };
+	int g_panel_frame = -1;
 	n_fx::target_t g_steps[ 4 ]{ };
 	n_fx::target_t g_small[ 2 ]{ };
 
@@ -48,6 +65,82 @@ namespace
 		}
 
 		return { std::max( w, 1u ), std::max( h, 1u ), std::max( halvings - 1, 0 ) };
+	}
+
+	/* one capture a frame, shared by every panel: first one drawn wins */
+	void panel_capture( const ImDrawList*, const ImDrawCmd* )
+	{
+		std::lock_guard lock( n_fx::g_lock );
+
+		ID3D11DeviceContext* const context = n_fx::context( );
+		if ( n_fx::g_dead || !context || g_panel_frame == ImGui::GetFrameCount( ) )
+			return;
+
+		ID3D11PixelShader* const down = n_fx::pixel_shader( k_kawase_down_shader );
+		ID3D11PixelShader* const up   = n_fx::pixel_shader( k_kawase_up_shader );
+		if ( !down || !up )
+			return;
+
+		const n_fx::state_guard_t guard( context );
+
+		ID3D11RenderTargetView* target = nullptr;
+		context->OMGetRenderTargets( 1, &target, nullptr );
+		if ( !target )
+			return;
+
+		ID3D11Resource* resource = nullptr;
+		ID3D11Texture2D* texture = nullptr;
+		target->GetResource( &resource );
+		target->Release( );
+		if ( resource ) {
+			resource->QueryInterface( __uuidof( ID3D11Texture2D ), reinterpret_cast< void** >( &texture ) );
+			resource->Release( );
+		}
+		if ( !texture )
+			return;
+
+		bool ready = n_fx::grab( context, texture, g_full ) != nullptr;
+		texture->Release( );
+		for ( UINT i = 0; ready && i < std::size( g_panel ); ++i )
+			ready = g_panel[ i ].ensure( n_fx::device( ), std::max( g_full.m_width >> ( i + 1 ), 1u ), std::max( g_full.m_height >> ( i + 1 ), 1u ),
+			                             DXGI_FORMAT_R8G8B8A8_UNORM );
+		if ( !ready )
+			return;
+
+		const auto pass = []( ID3D11PixelShader* shader, const n_fx::target_t& from, const n_fx::target_t& to ) {
+			const float texel[ 4 ] = { 1.f / static_cast< float >( from.m_width ), 1.f / static_cast< float >( from.m_height ), 0.f, 0.f };
+			n_fx::draw( shader, to.m_rtv, to.m_width, to.m_height, { from.m_srv }, texel, 1 );
+		};
+		for ( std::size_t i = 0; i < std::size( g_panel ); ++i )
+			pass( down, i ? g_panel[ i - 1 ] : g_full, g_panel[ i ] );
+		for ( std::size_t i = std::size( g_panel ) - 1; i > 0; --i )
+			pass( up, g_panel[ i ], g_panel[ i - 1 ] );
+
+		g_panel_frame = ImGui::GetFrameCount( );
+	}
+
+	void panel_bind( const ImDrawList*, const ImDrawCmd* )
+	{
+		std::lock_guard lock( n_fx::g_lock );
+
+		ID3D11DeviceContext* const context = n_fx::context( );
+		if ( n_fx::g_dead || !context || g_panel_frame != ImGui::GetFrameCount( ) )
+			return;
+
+		if ( ID3D11PixelShader* const shader = n_fx::pixel_shader( k_panel_shader ) ) {
+			ID3D11ShaderResourceView* const views[ 2 ] = { g_panel[ 0 ].m_srv, g_full.m_srv };
+			context->PSSetShader( shader, nullptr, 0 );
+			context->PSSetShaderResources( 1, 2, views );
+		}
+	}
+
+	void panel_unbind( const ImDrawList*, const ImDrawCmd* )
+	{
+		std::lock_guard lock( n_fx::g_lock );
+
+		ID3D11ShaderResourceView* const none[ 2 ]{ };
+		if ( ID3D11DeviceContext* const context = n_fx::context( ); context && !n_fx::g_dead )
+			context->PSSetShaderResources( 1, 2, none );
 	}
 
 	/* imgui draw callback, inside ImGui_ImplDX11_RenderDrawData: blurs everything drawn so far and composites it */
@@ -158,8 +251,29 @@ bool screen_blur_fullscreen_smooth( ImDrawList* list, const ImU32 tint, const fl
 	return true;
 }
 
+/* render thread ( record time ). hazard: null texture on purpose. the backend rebinds its pixel shader only when a command swaps between
+   font and plain, null = plain = ours stays. shader not ready = plain shader on a null texture = transparent */
+void screen_blur_panel( ImDrawList* list, const ImVec2 min, const ImVec2 max, const float rounding )
+{
+	{
+		std::lock_guard lock( n_fx::g_lock );
+		if ( n_fx::g_dead || !n_fx::acquire( ) )
+			return;
+	}
+
+	list->AddCallback( panel_capture, nullptr );
+	list->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
+	list->AddCallback( panel_bind, nullptr );
+	list->AddImageRounded( nullptr, min, max, ImVec2( 0.f, 0.f ), ImVec2( 1.f, 1.f ), IM_COL32_WHITE, rounding );
+	list->AddCallback( panel_unbind, nullptr );
+	list->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
+}
+
 void n_screen_blur::preload( )
 {
+	n_fx::prefetch( k_kawase_down_shader );
+	n_fx::prefetch( k_kawase_up_shader );
+	n_fx::prefetch( k_panel_shader );
 	n_fx::prefetch( k_copy_shader );
 	n_fx::prefetch( k_blur_shader );
 	n_fx::prefetch( k_composite_shader );
@@ -168,6 +282,8 @@ void n_screen_blur::preload( )
 void n_screen_blur::release( )
 {
 	g_full.release( );
+	for ( auto& level : g_panel )
+		level.release( );
 	for ( auto& step : g_steps )
 		step.release( );
 	for ( auto& half : g_small )

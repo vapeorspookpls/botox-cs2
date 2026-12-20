@@ -121,6 +121,7 @@ namespace n_esp
 		float radius = 0.f;
 		Matrix3x4_t frame{ };
 		Vector3D mins{ }, maxs{ };
+		int group = 0;
 	};
 
 	// menu esp preview agent ( preview_model.cpp, agent space at the origin facing +x ) + the camera it was drawn with

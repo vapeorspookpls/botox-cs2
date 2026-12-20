@@ -1,4 +1,5 @@
 #include "hud.h"
+#include "../oldhuds/oldhuds.h"
 #include "../view/view.h"
 #include "vp_hud.h"
 
@@ -163,6 +164,8 @@ namespace
 		game.m_in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) && EntitySystem::pEntitySystem;
 		if ( !game.m_in_game )
 			return;
+
+		game.m_map = n_oldhuds::map( );
 
 		CCSPlayerController* local_controller = CCSPlayerController::GetLocalPlayer( );
 		C_CSPlayerPawn* local_pawn            = C_CSPlayerPawn::GetLocalPlayer( );

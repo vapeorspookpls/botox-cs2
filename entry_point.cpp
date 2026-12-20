@@ -11,6 +11,7 @@
 #include <shellapi.h>
 
 
+
 unsigned long EntryPoint(HMODULE hModule)
 {
     Utils::Console::Attach();

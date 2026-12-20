@@ -1781,6 +1781,10 @@ namespace
 		case 25: pick( e_font_names::font_name_datashell_verdana_bd_12, e_font_names::font_name_datashell_verdana_bd_12 ); break;
 		case 26: pick( e_font_names::font_name_tahoma_12, e_font_names::font_name_tahoma_12 ); break;
 		case 27: pick( e_font_names::font_name_primordial_tahoma_13, e_font_names::font_name_primordial_tahoma_13 ); break;
+		case 28: pick( e_font_names::font_name_celerity_geist_17, e_font_names::font_name_celerity_geist_17 ); break;
+		case 29: pick( e_font_names::font_name_velocity_inter_15, e_font_names::font_name_velocity_inter_15 ); break;
+		case 30: pick( e_font_names::font_name_tahoma_12, e_font_names::font_name_tahoma_12 ); break;
+		case 31: pick( e_font_names::font_name_nonagon_verdana_15, e_font_names::font_name_nonagon_verdana_15 ); break;
 		default: break;
 		}
 

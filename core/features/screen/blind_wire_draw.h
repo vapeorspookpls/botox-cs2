@@ -41,12 +41,17 @@ namespace n_blind_wire
 		}
 	};
 
+	inline constexpr float k_flash_low = 0.15f;
+
+	/* true = lines have to wait for Present: the white is drawn after the hud */
+	inline bool wait_for_white( const bool post_hud, const float flash ) { return post_hud && flash > k_flash_low; }
+
 	/* smoke = smoke_fade_t's output, flash = the game's overlay alpha, both 0..1. colours rgba 0..1, alpha 0 = that one off.
 	   the flash lies over the smoke, its colour wins as it gets white */
 	inline look_t look( const float smoke, const float flash, const float ( &smoke_color )[ 4 ], const float ( &flash_color )[ 4 ] )
 	{
 		const float a      = ramp( smoke, 0.f, 1.f ) * smoke_color[ 3 ];
-		const float b      = ramp( flash, 0.15f, 0.6f ) * flash_color[ 3 ];
+		const float b      = ramp( flash, k_flash_low, 0.6f ) * flash_color[ 3 ];
 		const float weight = b <= 0.f ? 0.f : a <= 0.f ? 1.f : ramp( flash, 0.f, 1.f );
 		look_t out{ };
 		for ( int i = 0; i < 3; ++i )

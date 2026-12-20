@@ -83,6 +83,9 @@ void n_misc::impl_t::on_end_scene( )
 		case 36: draw_spectator_list_datashell( ); break;
 		case 37: draw_spectator_list_requiem( ); break;
 		case 38: draw_spectator_list_primordial( ); break;
+		case 39: draw_spectator_list_celerity( ); break;
+		case 40: draw_spectator_list_velocity( ); break;
+		case 41: draw_spectator_list_murky( ); break;
 		default: break;
 		}
 	}( GET_VARIABLE( g_variables.m_spectators_list, bool ), GET_VARIABLE( g_variables.m_spectators_list_style, int ),
@@ -232,6 +235,14 @@ void n_misc::impl_t::draw_watermark( )
 		return this->draw_watermark_requiem( );
 	case 27:
 		return this->draw_watermark_primordial( );
+	case 28:
+		return this->draw_watermark_celerity( );
+	case 29:
+		return this->draw_watermark_velocity( );
+	case 30:
+		return this->draw_watermark_murky( );
+	case 31:
+		return this->draw_watermark_nonagon( );
 	default:
 		break;
 	}

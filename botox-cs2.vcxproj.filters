@@ -1797,7 +1797,13 @@
     <ClInclude Include="ext\fonts\inter_bold.h">
       <Filter>ext\fonts</Filter>
     </ClInclude>
+    <ClInclude Include="ext\fonts\geist_semibold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
     <ClInclude Include="ext\fonts\inter_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\velocity_inter_semibold.h">
       <Filter>ext\fonts</Filter>
     </ClInclude>
     <ClInclude Include="ext\fonts\inter_semibold.h">

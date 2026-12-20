@@ -204,8 +204,9 @@ void n_hud_shim::sync( const n_hud::game_t& game )
 	globals.m_frame_time = globals.m_abs_frame_time = io.DeltaTime;
 	globals.m_real_time  = static_cast< float >( ImGui::GetTime( ) );
 
-	in_game = game.m_in_game;
-	ping_ms = game.m_ping;
+	in_game  = game.m_in_game;
+	ping_ms  = game.m_ping;
+	map_name = game.m_map;
 
 	ctx.m_width             = screen_size( ).x;
 	ctx.m_height            = screen_size( ).y;
@@ -804,11 +805,8 @@ void n_misc::impl_t::draw_spectator_list_delusional( )
 	g_render.end_stretch_block( block );
 }
 
-static void drag_placed_panel( const float panel_width, const float panel_height )
+static void drag_placed_panel( const float panel_width, const float panel_height, int& list_x, int& list_y, const void* id )
 {
-	auto& list_x = GET_VARIABLE( g_variables.m_spectators_list_x, int );
-	auto& list_y = GET_VARIABLE( g_variables.m_spectators_list_y, int );
-
 	if ( g_ctx.m_display_stable ) {
 		/* area fraction, not a px floor (a short list never cleared a px floor and teleported every frame).
 		   >95% gone = lost */
@@ -827,7 +825,7 @@ static void drag_placed_panel( const float panel_width, const float panel_height
 	}
 
 	if ( g_menu.m_opened ) {
-		static bool dragging = false;
+		static const void* dragging = nullptr;
 		static ImVec2 drag_offset{ };
 
 		const ImVec2 mouse = g_render.screen_mouse( );
@@ -839,22 +837,26 @@ static void drag_placed_panel( const float panel_width, const float panel_height
 		                  mouse.y <= shown.y + panel_height * scale;
 		const bool held = ImGui::IsMouseDown( ImGuiMouseButton_::ImGuiMouseButton_Left );
 
-		if ( over && held ) {
-			if ( !dragging )
-				drag_offset = ImVec2( mouse.x - shown.x, mouse.y - shown.y );
-
-			dragging = true;
+		if ( over && held && !dragging ) {
+			drag_offset = ImVec2( mouse.x - shown.x, mouse.y - shown.y );
+			dragging    = id;
 		} else if ( !held ) {
-			dragging = false;
+			dragging = nullptr;
 		}
 
-		if ( dragging ) {
+		if ( dragging == id ) {
 			const ImVec2 layout = g_render.dpi_panel_layout_pos( ImVec2( mouse.x - drag_offset.x, mouse.y - drag_offset.y ), size );
 
 			list_x = static_cast< int >( layout.x );
 			list_y = static_cast< int >( layout.y );
 		}
 	}
+}
+
+static void drag_placed_panel( const float panel_width, const float panel_height )
+{
+	int& x = GET_VARIABLE( g_variables.m_spectators_list_x, int );
+	drag_placed_panel( panel_width, panel_height, x, GET_VARIABLE( g_variables.m_spectators_list_y, int ), &x );
 }
 
 void n_misc::impl_t::draw_spectator_list_interwebz( )
@@ -2836,6 +2838,8 @@ namespace
 
 namespace
 {
+	void release_donor_masks( );
+
 	/* botox airflow blur = d3d9 shader passes, not ported to d3d11: every blurred panel draws its plain fill */
 	struct airflow_blur_t {
 		IDirect3DTexture9* m_textures[ 2 ]{ };
@@ -2873,6 +2877,7 @@ void n_misc::impl_t::release_spectator_textures( const bool textures_only )
 	}
 
 	release_airflow_blur( textures_only );
+	release_donor_masks( );
 
 	for ( auto& gif : spectator_gifs )
 		release_gif( gif, textures_only );
@@ -7366,6 +7371,727 @@ void n_misc::impl_t::draw_spectator_list_primordial( )
 	g_render.end_stretch_block( block );
 }
 
+/* ---- celerity / velocity / murky / nonagon ---- */
+namespace {
+	enum e_wm_part : int { wm_user = 1, wm_map = 2, wm_ping = 4, wm_velocity = 8, wm_fps = 16, wm_tick = 32, wm_time = 64 };
+
+	struct wm_part_t {
+		std::string m_value{ }, m_unit{ };
+		float m_number = 0.f;
+	};
+
+	int wm_ping_ms( )
+	{
+		const auto net_channel = g_interfaces.m_engine_client->get_net_channel_info( );
+		return net_channel ? static_cast< int >( net_channel->get_latency( FLOW_OUTGOING ) * 1000.f + 0.5f ) : 0;
+	}
+
+	float wm_speed( ) { return g_ctx.m_local && g_ctx.m_local->is_alive( ) ? g_ctx.m_local->get_velocity( ).length_2d( ) : -1.f; }
+
+	/* empty value = part not shown */
+	wm_part_t wm_part( const int part, const int fps, const int ping, const float speed )
+	{
+		switch ( part ) {
+		case wm_user: return { GET_VARIABLE( g_variables.m_watermark_clarity_user, std::string ) };
+		case wm_map: return { g_interfaces.m_engine_client->is_in_game( ) ? n_hud_shim::map_name : std::string{ } };
+		case wm_ping: return { std::to_string( ping ), " ms", static_cast< float >( ping ) };
+		case wm_velocity: return speed < 0.f ? wm_part_t{ } : wm_part_t{ std::format( "{:.0f}", speed ), " u/s", speed };
+		case wm_fps: return { std::to_string( fps ), " fps", static_cast< float >( fps ) };
+		case wm_tick: {
+			const float interval = g_interfaces.m_engine_client->is_in_game( ) ? g_interfaces.m_global_vars_base->m_interval_per_tick : 0.f;
+			return interval > 0.f ? wm_part_t{ std::to_string( static_cast< int >( 1.f / interval + 0.5f ) ), " tick" } : wm_part_t{ };
+		}
+		case wm_time: {
+			const std::time_t raw = std::time( nullptr );
+			std::tm local{ };
+			localtime_s( &local, &raw );
+			return { std::format( "{:02}:{:02}", local.tm_hour, local.tm_min ), "", static_cast< float >( local.tm_hour * 60 + local.tm_min ) };
+		}
+		default: return { };
+		}
+	}
+
+	/* draggable watermark: stored -1 = donor slot */
+	ImVec2 wm_place( const std::uint32_t var_x, const std::uint32_t var_y, const ImVec2 slot, const float width, const float height )
+	{
+		int& stored_x = GET_VARIABLE( var_x, int );
+		int& stored_y = GET_VARIABLE( var_y, int );
+		const bool own = stored_x >= 0 && stored_y >= 0;
+
+		const int from_x = own ? stored_x : static_cast< int >( slot.x ), from_y = own ? stored_y : static_cast< int >( slot.y );
+		int x = from_x, y = from_y;
+		drag_placed_panel( width, height, x, y, &stored_x );
+
+		if ( x != from_x || y != from_y ) {
+			stored_x = ImClamp( x, 0, ImMax( static_cast< int >( g_ctx.m_width - width ), 0 ) );
+			stored_y = ImClamp( y, 0, ImMax( static_cast< int >( g_ctx.m_height - height ), 0 ) );
+			return ImVec2( static_cast< float >( stored_x ), static_cast< float >( stored_y ) );
+		}
+		return own ? ImVec2( ImClamp( static_cast< float >( x ), 0.f, ImMax( g_ctx.m_width - width, 0.f ) ),
+		                     ImClamp( static_cast< float >( y ), 0.f, ImMax( g_ctx.m_height - height, 0.f ) ) )
+		           : slot;
+	}
+
+	/* white + alpha textures: velocity logo, velocity eye, nonagon shadow */
+	struct donor_mask_t {
+		ID3D11Texture2D* m_storage   = nullptr;
+		IDirect3DTexture9* m_texture = nullptr;
+		bool m_failed                = false;
+	} donor_masks[ 3 ]{ };
+
+	IDirect3DTexture9* donor_mask( const int slot, const unsigned char* alpha, const int width, const int height )
+	{
+		donor_mask_t& mask = donor_masks[ slot ];
+		if ( mask.m_texture || mask.m_failed || !n_hud_shim::device( ) )
+			return mask.m_texture;
+
+		std::vector< std::uint32_t > pixels( static_cast< std::size_t >( width ) * height );
+		for ( std::size_t i = 0; i < pixels.size( ); i++ )
+			pixels[ i ] = static_cast< std::uint32_t >( alpha[ i ] ) << 24 | 0xffffffu;
+
+		mask.m_failed = !n_hud_shim::create_texture( width, height, false, pixels.data( ), width * 4, &mask.m_storage, &mask.m_texture );
+		return mask.m_texture;
+	}
+
+	void release_donor_masks( )
+	{
+		for ( auto& mask : donor_masks ) {
+			if ( mask.m_texture )
+				mask.m_texture->Release( );
+			if ( mask.m_storage )
+				mask.m_storage->Release( );
+			mask = { };
+		}
+	}
+
+	/* celerity widgets.cpp SlidingValue: old value slides + fades out, new one in, width eased */
+	struct celerity_slide_t {
+		std::string m_current{ }, m_previous{ };
+		float m_progress = 1.f, m_width = 0.f, m_number = 0.f;
+		bool m_up = true;
+
+		static float width_of( ImFont* font, const std::string& text ) { return font->CalcTextSizeA( font->FontSize, FLT_MAX, 0.f, text.c_str( ) ).x; }
+
+		void update( ImFont* font, const std::string& value, const float number, const float dt, const float speed )
+		{
+			if ( m_current.empty( ) ) {
+				m_current = m_previous = value;
+				m_number               = number;
+				m_width                = width_of( font, value );
+				return;
+			}
+
+			if ( value != m_current ) {
+				m_previous = std::exchange( m_current, value );
+				m_up       = number >= m_number;
+				m_number   = number;
+				m_progress = 0.f;
+			}
+
+			m_progress         = ImMin( m_progress + dt * speed, 1.f );
+			const float eased  = 1.f - std::pow( 1.f - m_progress, 3.f );
+			const float from   = width_of( font, m_previous );
+			const float target = from + ( width_of( font, m_current ) - from ) * eased;
+			m_width            = m_width <= 0.f ? target : m_width + ( target - m_width ) * ImClamp( 14.f * dt, 0.f, 1.f );
+		}
+
+		void draw( ImDrawList* list, ImFont* font, const ImVec2 pos, const ImU32 color, const float clip_height ) const
+		{
+			constexpr float slide = 14.f;
+
+			const float clip_y = pos.y - ( clip_height - font->FontSize ) * 0.5f;
+			list->PushClipRect( ImVec2( pos.x - 2.f, clip_y ), ImVec2( pos.x + m_width + 2.f, clip_y + clip_height ), true );
+
+			const auto put = [ & ]( const std::string& text, const float y, const float alpha ) {
+				list->AddText( font, font->FontSize, ImVec2( pos.x + 1.f, y + 1.f ), IM_COL32( 0, 0, 0, static_cast< int >( 80.f * alpha ) ), text.c_str( ) );
+				list->AddText( font, font->FontSize, ImVec2( pos.x, y ),
+				               ( color & ~IM_COL32_A_MASK ) | static_cast< ImU32 >( static_cast< float >( color >> IM_COL32_A_SHIFT ) * alpha ) << IM_COL32_A_SHIFT,
+				               text.c_str( ) );
+			};
+
+			const float eased = 1.f - std::pow( 1.f - m_progress, 3.f );
+			if ( m_progress < 1.f )
+				put( m_previous, pos.y + ( m_up ? -eased : eased ) * slide, 1.f - eased );
+			put( m_current, pos.y + ( m_up ? 1.f - eased : eased - 1.f ) * slide, eased );
+
+			list->PopClipRect( );
+		}
+	};
+
+	/* blurred backdrop, stacked filled shadow layers ( they darken the inside too ), fill */
+	void celerity_box( ImDrawList* list, const ImVec2 min, const ImVec2 max, const float rounding, const int layers, const float shadow, const int fill )
+	{
+		screen_blur_panel( list, min, max, rounding );
+
+		for ( int i = layers; i >= 1; --i ) {
+			const float grow = static_cast< float >( i );
+			const int alpha  = static_cast< int >( shadow * ( 1.f - grow / static_cast< float >( layers + 1 ) ) );
+			list->AddRectFilled( ImVec2( min.x - grow, min.y - grow ), ImVec2( max.x + grow, max.y + grow ), IM_COL32( 0, 0, 0, alpha ), rounding + grow );
+		}
+
+		list->AddRectFilled( min, max, IM_COL32( 12, 12, 14, fill ), rounding );
+	}
+
+	/* velocity menu.core.cpp theme preset 0 */
+	constexpr ImU32 velocity_accent = IM_COL32( 173, 192, 255, 255 ), velocity_dim = IM_COL32( 173, 192, 255, 82 ), velocity_window = IM_COL32( 31, 31, 35, 175 ),
+	                velocity_card = IM_COL32( 17, 17, 17, 82 ), velocity_dark = IM_COL32( 17, 17, 17, 255 ), velocity_icon = IM_COL32( 1, 1, 1, 255 );
+
+	/* its two svgs through its own nanosvg at scale 1. fill #111111 x tint 17 = the ( 1, 1, 1 ) above */
+	constexpr unsigned char velocity_logo[ 15 * 12 ] = {
+		0,0,0,0,0,0,108,224,112,0,0,0,0,0,0,
+		0,0,0,0,0,74,255,255,255,79,0,0,0,0,0,
+		0,0,0,0,26,235,255,255,255,237,31,0,0,0,0,
+		0,0,0,3,192,255,255,255,255,255,197,4,0,0,0,
+		0,0,0,129,245,221,255,106,255,218,251,134,0,0,0,
+		0,0,64,252,98,174,251,23,255,165,136,253,68,0,0,
+		0,20,229,230,20,247,210,0,231,237,36,253,232,22,0,
+		0,181,255,119,91,255,165,0,194,255,55,182,255,187,2,
+		115,255,242,15,177,255,115,0,156,255,130,77,255,255,121,
+		213,255,119,15,248,255,65,0,119,255,205,3,196,255,210,
+		10,37,0,94,255,254,16,0,81,255,254,22,0,0,0,
+		0,0,0,115,255,194,0,0,31,241,245,43,0,0,0,
+	};
+	constexpr unsigned char velocity_eye[ 12 * 12 ] = {
+		0,0,0,0,0,0,0,0,0,0,0,0,
+		0,0,0,0,0,0,0,0,0,0,0,0,
+		0,0,0,0,64,102,102,64,0,0,0,0,
+		0,0,19,197,212,153,153,212,197,19,0,0,
+		0,9,198,134,0,78,78,0,134,198,9,0,
+		0,169,157,0,81,215,215,81,0,157,170,0,
+		0,169,156,0,81,215,215,81,0,4,61,0,
+		0,9,199,134,0,78,78,0,0,0,0,0,
+		0,0,19,197,212,153,153,92,0,255,0,0,
+		0,0,0,0,64,102,102,39,0,102,0,0,
+		0,0,0,0,0,0,0,0,0,0,0,0,
+		0,0,0,0,0,0,0,0,0,0,0,0,
+	};
+
+	void velocity_pill( ImDrawList* list, const float x, const float y, const float width, const float height )
+	{
+		const ImVec2 max( x + width, y + height );
+		screen_blur_panel( list, ImVec2( x, y ), max, 8.f );
+		list->AddRectFilled( ImVec2( x, y ), max, velocity_window, 8.f );
+	}
+
+	void velocity_inner( ImDrawList* list, const float x, const float y, const float width, const ImU32 color )
+	{
+		list->AddRectFilled( ImVec2( x, y + 2.f ), ImVec2( x + width, y + 22.f ), color, 6.f );
+	}
+
+	/* xdraw draw_list::text in a 24 px pill: baseline = floor( y + ascent ), ascent kept as 769 / 64 where imgui rounds it up */
+	void velocity_text( ImDrawList* list, ImFont* font, const float x, const float pill_y, const ImU32 color, const std::string& text )
+	{
+		const float y = pill_y + ( 24.f - font->FontSize ) * 0.5f + 0.5f;
+		list->AddText( font, font->FontSize, ImVec2( std::floor( x ), std::floor( y + 769.f / 64.f ) - font->Ascent ), color, text.c_str( ) );
+	}
+
+	float velocity_width( ImFont* font, const std::string& text )
+	{
+		return std::ceil( font->CalcTextSizeA( font->FontSize, FLT_MAX, 0.f, text.c_str( ) ).x );
+	}
+
+	/* murky structures.cpp TextSize::draw outline: 4 diagonals */
+	void murky_text( ImDrawList* list, ImFont* font, const ImVec2 pos, const std::string& text )
+	{
+		for ( const ImVec2 d : { ImVec2( 1.f, 1.f ), ImVec2( -1.f, -1.f ), ImVec2( 1.f, -1.f ), ImVec2( -1.f, 1.f ) } )
+			list->AddText( font, font->FontSize, ImVec2( pos.x + d.x, pos.y + d.y ), IM_COL32( 0, 0, 0, 255 ), text.c_str( ) );
+		list->AddText( font, font->FontSize, pos, IM_COL32( 255, 255, 255, 255 ), text.c_str( ) );
+	}
+
+	constexpr int k_shadow_corner = 16, k_shadow_size = k_shadow_corner * 2 + 1;
+
+	/* imgui shadows branch, default ImFontAtlasShadowTexConfig: distance field ^ 4.8, offset 3.8, 15 tap gaussian both ways */
+	std::array< unsigned char, k_shadow_size * k_shadow_size > nonagon_shadow_pixels( )
+	{
+		constexpr int n = k_shadow_size;
+		constexpr float kernel[ 15 ] = { 0.f, 0.f, 0.000003f, 0.000229f, 0.005977f, 0.060598f, 0.24173f, 0.382925f,
+			                             0.24173f, 0.060598f, 0.005977f, 0.000229f, 0.000003f, 0.f, 0.f };
+
+		std::array< float, n * n > data{ }, temp{ };
+		for ( int y = 0; y < n; y++ )
+			for ( int x = 0; x < n; x++ ) {
+				const float dx = std::fabs( static_cast< float >( x ) - 16.5f ) - 0.5f, dy = std::fabs( static_cast< float >( y ) - 16.5f ) - 0.5f;
+				const float ox = ImMax( dx, 0.f ), oy = ImMax( dy, 0.f );
+				const float distance = std::sqrt( ox * ox + oy * oy ) + ImMin( ImMax( dx, dy ), 0.f );
+				data[ y * n + x ]    = std::pow( 1.f - ImMin( ImMax( distance + 3.8f, 0.f ) / 19.8f, 1.f ), 4.8f );
+			}
+
+		const auto blur = [ & ]( const auto& from, auto& to, const int step_x, const int step_y ) {
+			for ( int y = 0; y < n; y++ )
+				for ( int x = 0; x < n; x++ ) {
+					float sum = 0.f;
+					for ( int k = -7; k <= 7; k++ )
+						if ( const int sx = x + k * step_x, sy = y + k * step_y; sx >= 0 && sx < n && sy >= 0 && sy < n )
+							sum += from[ sy * n + sx ] * kernel[ k + 7 ];
+					to[ y * n + x ] = sum;
+				}
+		};
+		blur( data, temp, 1, 0 );
+		blur( temp, data, 0, 1 );
+
+		std::array< unsigned char, n * n > out{ };
+		for ( std::size_t i = 0; i < out.size( ); i++ )
+			out[ i ] = static_cast< unsigned char >( 255.f * data[ i ] );
+		return out;
+	}
+
+	/* AddShadowRect: 3 x 3 grid, right / bottom = the left / top texels mirrored */
+	void nonagon_shadow( ImDrawList* list, const ImVec2 min, const ImVec2 max, const ImU32 color, const float thickness )
+	{
+		static const auto pixels = nonagon_shadow_pixels( );
+		const auto texture       = donor_mask( 2, pixels.data( ), k_shadow_size, k_shadow_size );
+		if ( !texture )
+			return;
+
+		constexpr float a = static_cast< float >( k_shadow_corner ) / k_shadow_size, b = static_cast< float >( k_shadow_corner + 1 ) / k_shadow_size;
+		constexpr float uv[ 3 ][ 2 ] = { { 0.f, a }, { a, b }, { a, 0.f } };
+		const float xs[ 4 ] = { min.x - thickness, min.x, max.x, max.x + thickness }, ys[ 4 ] = { min.y - thickness, min.y, max.y, max.y + thickness };
+
+		for ( int x = 0; x < 3; x++ )
+			for ( int y = 0; y < 3; y++ )
+				list->AddImage( texture, ImVec2( xs[ x ], ys[ y ] ), ImVec2( xs[ x + 1 ], ys[ y + 1 ] ), ImVec2( uv[ x ][ 0 ], uv[ y ][ 0 ] ),
+				                ImVec2( uv[ x ][ 1 ], uv[ y ][ 1 ] ), color );
+	}
+
+	/* glow rect = 5 px shorter than the box, like the donor */
+	void nonagon_box( ImDrawList* list, const ImVec2 min, const ImVec2 max )
+	{
+		nonagon_shadow( list, min, ImVec2( max.x, max.y - 5.f ), IM_COL32( 218, 119, 119, 255 ), 100.f );
+		list->AddRect( min, max, IM_COL32( 13, 13, 13, 180 ) );
+		list->AddRectFilled( min, max, IM_COL32( 13, 13, 13, 180 ) );
+	}
+
+	struct aa_scope_t {
+		explicit aa_scope_t( ImDrawList* list ) : m_list( list ), m_flags( list->Flags )
+		{
+			list->Flags |= ImDrawListFlags_AntiAliasedFill | ImDrawListFlags_AntiAliasedLines;
+		}
+		~aa_scope_t( ) { m_list->Flags = m_flags; }
+		aa_scope_t( const aa_scope_t& )            = delete;
+		aa_scope_t& operator=( const aa_scope_t& ) = delete;
+
+		ImDrawList* m_list;
+		ImDrawListFlags m_flags;
+	};
+}
+
+/* celerity widgets.cpp RenderWatermark: 38 px pill r18, Geist 17 + fa icons, each part 11 px padded and centred in its slot */
+void n_misc::impl_t::draw_watermark_celerity( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_celerity_geist_17 ];
+	if ( !font )
+		return;
+
+	const int flags  = GET_VARIABLE( g_variables.m_watermark_celerity_flags, int );
+	const float dt   = ImGui::GetIO( ).DeltaTime;
+	const double now = ImGui::GetTime( );
+
+	static int fps = 0, ping = 0, frames = 0;
+	static float elapsed = 0.f;
+	static double ping_at = -1.0;
+
+	elapsed += dt;
+	if ( ++frames; elapsed >= 0.3f ) {
+		fps     = static_cast< int >( static_cast< float >( frames ) / elapsed + 0.5f );
+		elapsed = 0.f;
+		frames  = 0;
+	}
+	if ( ping_at < 0.0 || now - ping_at >= 0.8 ) {
+		ping    = ImMin( wm_ping_ms( ), 999 );
+		ping_at = now;
+	}
+
+	struct segment_t {
+		int m_bit;
+		const char* m_icon;
+		float m_speed;
+		celerity_slide_t m_slide{ };
+		std::string m_unit{ };
+		float m_width = 0.f, m_content = 0.f;
+	};
+	static segment_t segments[] = { { 0, nullptr, 0.f }, { wm_user, nullptr, 0.f }, { wm_map, nullptr, 0.f }, { wm_fps, "\xee\x83\xa3", 4.5f },
+		                            { wm_ping, "\xef\x87\xab", 4.5f }, { wm_velocity, nullptr, 4.5f }, { wm_tick, nullptr, 0.f }, { wm_time, "\xef\x80\x97", 3.5f } };
+
+	const auto width_of = [ & ]( const std::string& text ) { return celerity_slide_t::width_of( font, text ); };
+
+	float total = 0.f;
+	for ( auto& segment : segments ) {
+		segment.m_width = 0.f;
+		if ( segment.m_bit && !( flags & segment.m_bit ) )
+			continue;
+
+		const wm_part_t part = segment.m_bit ? wm_part( segment.m_bit, fps, ping, wm_speed( ) ) : wm_part_t{ watermark_brand( ) };
+		if ( part.m_value.empty( ) )
+			continue;
+
+		if ( segment.m_speed > 0.f )
+			segment.m_slide.update( font, part.m_value, part.m_number, dt, segment.m_speed );
+		else {
+			segment.m_slide.m_current = part.m_value;
+			segment.m_slide.m_width   = width_of( part.m_value );
+		}
+
+		segment.m_unit    = part.m_unit;
+		segment.m_content = ( segment.m_icon ? width_of( segment.m_icon ) + 5.f : 0.f ) + segment.m_slide.m_width + width_of( segment.m_unit );
+		segment.m_width   = segment.m_content + 22.f;
+		total += segment.m_width;
+	}
+	total = ImMin( ImMax( total, 100.f ), ImMax( g_ctx.m_width - 40.f, 100.f ) );
+
+	static float width = 0.f;
+	width              = width <= 0.f ? total : width + ( total - width ) * ImClamp( 14.f * dt, 0.f, 1.f );
+
+	constexpr float height = 38.f;
+	const ImVec2 pos = wm_place( g_variables.m_watermark_celerity_x, g_variables.m_watermark_celerity_y, ImVec2( g_ctx.m_width - width - 20.f, 20.f ), width, height );
+	const ImVec2 max( pos.x + width, pos.y + height );
+
+	g_watermark_box = ImVec4( pos.x, pos.y, max.x, max.y );
+
+	const auto draw_list = ImGui::GetForegroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	{
+		const aa_scope_t aa( draw_list );
+		celerity_box( draw_list, pos, max, 18.f, 12, 16.f, 120 );
+
+		constexpr ImU32 text_color = IM_COL32( 220, 225, 230, 255 );
+		const float text_y         = pos.y + ( height - font->FontSize ) * 0.5f;
+		float slot_x               = pos.x;
+
+		const auto put = [ & ]( const float x, const std::string& text ) {
+			draw_list->AddText( font, font->FontSize, ImVec2( x + 1.f, text_y + 1.f ), IM_COL32( 0, 0, 0, 80 ), text.c_str( ) );
+			draw_list->AddText( font, font->FontSize, ImVec2( x, text_y ), text_color, text.c_str( ) );
+		};
+
+		for ( const auto& segment : segments ) {
+			if ( segment.m_width <= 0.f )
+				continue;
+
+			float x = slot_x + ( segment.m_width - segment.m_content ) * 0.5f;
+			if ( segment.m_icon ) {
+				draw_list->AddText( font, font->FontSize, ImVec2( x, text_y ), IM_COL32( 167, 186, 255, 255 ), segment.m_icon );
+				x += width_of( segment.m_icon ) + 5.f;
+			}
+
+			if ( segment.m_speed > 0.f )
+				segment.m_slide.draw( draw_list, font, ImVec2( x, text_y ), text_color, height );
+			else
+				put( x, segment.m_slide.m_current );
+
+			if ( !segment.m_unit.empty( ) )
+				put( x + segment.m_slide.m_width, segment.m_unit );
+
+			slot_x += segment.m_width;
+		}
+	}
+	g_render.end_stretch_block( block );
+}
+
+/* celerity widgets.cpp RenderSpectators: r8 box, min 130 wide, title 24 + line + 18 px rows */
+void n_misc::impl_t::draw_spectator_list_celerity( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_celerity_geist_17 ];
+	if ( !font )
+		return;
+
+	std::vector< spectator_entry_t > entries{ };
+	collect_spectators( entries );
+	if ( entries.empty( ) && !GET_VARIABLE( g_variables.m_spectators_list_always_show, bool ) )
+		return;
+	std::ranges::sort( entries, { }, &spectator_entry_t::m_name );
+
+	constexpr const char* title = "Spectators";
+	float content               = celerity_slide_t::width_of( font, title );
+
+	std::vector< std::string > rows{ };
+	for ( const auto& entry : entries )
+		content = ImMax( content, celerity_slide_t::width_of( font, rows.emplace_back( spectator_row_text( entry ) ) ) );
+
+	const float width = ImMax( 130.f, content + 24.f ), height = 34.f + 18.f * static_cast< float >( rows.size( ) );
+	drag_placed_panel( width, height );
+
+	const ImVec2 min( static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_x, int ) ),
+	                  static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_y, int ) ) );
+	const ImVec2 max( min.x + width, min.y + height );
+	constexpr ImU32 border = IM_COL32( 255, 255, 255, 15 );
+
+	const auto draw_list = ImGui::GetBackgroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	{
+		const aa_scope_t aa( draw_list );
+		celerity_box( draw_list, min, max, 8.f, 8, 14.f, 160 );
+		draw_list->AddRect( min, max, border, 8.f, 0, 1.f );
+		draw_list->AddText( font, font->FontSize, ImVec2( min.x + 12.f, min.y + ( 24.f - font->FontSize ) * 0.5f ), IM_COL32( 235, 235, 235, 255 ), title );
+		draw_list->AddLine( ImVec2( min.x + 8.f, min.y + 24.f ), ImVec2( max.x - 8.f, min.y + 24.f ), border, 1.f );
+
+		float y = min.y + 29.f;
+		draw_list->PushClipRect( ImVec2( min.x + 2.f, y - 1.f ), ImVec2( max.x - 2.f, max.y - 2.f ), true );
+		for ( const auto& row : rows ) {
+			draw_list->AddText( font, font->FontSize, ImVec2( min.x + 12.f, y ), IM_COL32( 200, 200, 200, 255 ), row.c_str( ) );
+			y += 18.f;
+		}
+		draw_list->PopClipRect( );
+	}
+	g_render.end_stretch_block( block );
+}
+
+/* velocity widgets.cpp watermark: 24 px blurred pill r8, 20 px inner pills r6, 2 px gaps, accent logo pill first */
+void n_misc::impl_t::draw_watermark_velocity( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_velocity_inter_15 ];
+	if ( !font )
+		return;
+
+	const int flags = GET_VARIABLE( g_variables.m_watermark_velocity_flags, int );
+	const float dt  = ImGui::GetIO( ).DeltaTime;
+
+	static float fps = 0.f, speed = 0.f;
+	if ( fps == 0.f )
+		fps = ImGui::GetIO( ).Framerate;
+	fps += ( ImGui::GetIO( ).Framerate - fps ) * ImMin( 2.f * dt, 1.f );
+
+	const float real_speed = wm_speed( );
+	speed                  = real_speed < 0.f ? 0.f : speed + ( real_speed - speed ) * ImMin( 8.f * dt, 1.f );
+
+	const std::string brand = watermark_brand( );
+	const float brand_width = 7.f + 15.f + 7.f + velocity_width( font, brand ) + 8.f;
+
+	struct pill_t {
+		wm_part_t m_part{ };
+		float m_value = 0.f, m_width = 0.f;
+	};
+	std::vector< pill_t > pills{ };
+
+	float target = 2.f + brand_width + 2.f;
+	for ( const int bit : { wm_user, wm_map, wm_ping, wm_velocity, wm_fps, wm_tick, wm_time } ) {
+		if ( !( flags & bit ) )
+			continue;
+		pill_t pill{ wm_part( bit, static_cast< int >( fps + 0.5f ), wm_ping_ms( ), real_speed < 0.f ? -1.f : speed ) };
+		if ( pill.m_part.m_value.empty( ) )
+			continue;
+		pill.m_value = velocity_width( font, pill.m_part.m_value );
+		pill.m_width = pill.m_value + ( pill.m_part.m_unit.empty( ) ? 0.f : velocity_width( font, pill.m_part.m_unit ) ) + 16.f;
+		target += pill.m_width + 2.f;
+		pills.push_back( std::move( pill ) );
+	}
+
+	static float width = 0.f;
+	width              = width == 0.f ? target : width + ( target - width ) * ImMin( 8.f * dt, 1.f );
+
+	const float x = g_ctx.m_width - width - 10.f, y = 10.f;
+	g_watermark_box = ImVec4( x, y, x + width, y + 24.f );
+
+	const auto draw_list = ImGui::GetForegroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	{
+		const aa_scope_t aa( draw_list );
+		velocity_pill( draw_list, x, y, width, 24.f );
+
+		float cx = x + 2.f;
+		velocity_inner( draw_list, cx, y, brand_width, velocity_accent );
+		if ( const auto logo = donor_mask( 0, velocity_logo, 15, 12 ) )
+			draw_list->AddImage( logo, ImVec2( cx + 7.f, y + 6.f ), ImVec2( cx + 22.f, y + 18.f ), ImVec2( 0.f, 0.f ), ImVec2( 1.f, 1.f ), velocity_icon );
+		velocity_text( draw_list, font, cx + 29.f, y, velocity_dark, brand );
+		cx += brand_width + 2.f;
+
+		for ( const auto& pill : pills ) {
+			velocity_inner( draw_list, cx, y, pill.m_width, velocity_card );
+			velocity_text( draw_list, font, cx + 8.f, y, velocity_accent, pill.m_part.m_value );
+			if ( !pill.m_part.m_unit.empty( ) )
+				velocity_text( draw_list, font, cx + 8.f + pill.m_value, y, velocity_dim, pill.m_part.m_unit );
+			cx += pill.m_width + 2.f;
+		}
+	}
+	g_render.end_stretch_block( block );
+}
+
+/* velocity other.overlay.cpp add_spectators: right aligned pills, 24 px + 3 gap, names lower case, avatar 20 px r6.
+   donor slot = 10 px off the right edge, centred */
+void n_misc::impl_t::draw_spectator_list_velocity( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_velocity_inter_15 ];
+	if ( !font )
+		return;
+
+	std::vector< spectator_entry_t > entries{ };
+	collect_spectators( entries );
+	if ( entries.empty( ) && !GET_VARIABLE( g_variables.m_spectators_list_always_show, bool ) )
+		return;
+
+	const bool targets = GET_VARIABLE( g_variables.m_spectators_list_show_target, bool ), avatars = GET_VARIABLE( g_variables.m_spectators_velocity_avatars, bool );
+
+	const auto lower = []( std::string text ) {
+		for ( char& c : text )
+			if ( c >= 'A' && c <= 'Z' )
+				c += 'a' - 'A';
+		return text;
+	};
+
+	constexpr const char* title = "spectators";
+	const float title_width     = velocity_width( font, title ) + 16.f;
+	const float header_width    = 2.f + title_width + 2.f + 20.f + 2.f;
+
+	struct row_t {
+		std::string m_name, m_target;
+		float m_name_width, m_pill, m_width;
+		IDirect3DTexture9* m_avatar;
+	};
+	std::vector< row_t > rows{ };
+	float panel_width = header_width;
+
+	for ( const auto& entry : entries ) {
+		row_t row{ lower( entry.m_name ), targets ? " -> " + lower( entry.m_target_name ) : std::string{ } };
+		row.m_name_width = velocity_width( font, row.m_name );
+		row.m_pill       = row.m_name_width + ( row.m_target.empty( ) ? 0.f : velocity_width( font, row.m_target ) ) + 16.f;
+		row.m_avatar     = avatars ? spectator_avatar_texture( entry.m_index, entry.m_team, entry.m_fake_player ) : nullptr;
+		row.m_width      = 2.f + row.m_pill + ( row.m_avatar ? 22.f : 0.f ) + 2.f;
+		panel_width      = ImMax( panel_width, row.m_width );
+		rows.push_back( std::move( row ) );
+	}
+
+	const float panel_height = 27.f + 27.f * static_cast< float >( rows.size( ) );
+	float right = g_ctx.m_width - 10.f, y = g_ctx.m_height * 0.5f - panel_height * 0.5f;
+
+	if ( GET_VARIABLE( g_variables.m_spectators_list_free_pos, bool ) ) {
+		drag_placed_panel( panel_width, panel_height );
+		right = static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_x, int ) ) + panel_width;
+		y     = static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_y, int ) );
+	}
+
+	const auto draw_list = ImGui::GetBackgroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	{
+		const aa_scope_t aa( draw_list );
+		const float x = right - header_width;
+
+		velocity_pill( draw_list, x, y, header_width, 24.f );
+		velocity_inner( draw_list, x + 2.f, y, title_width, velocity_card );
+		velocity_text( draw_list, font, x + 10.f, y, velocity_accent, title );
+
+		const float icon_x = x + 2.f + title_width + 2.f;
+		velocity_inner( draw_list, icon_x, y, 20.f, velocity_accent );
+		if ( const auto eye = donor_mask( 1, velocity_eye, 12, 12 ) ) {
+			const ImVec2 at( std::floor( icon_x + 4.f ), std::floor( y + 7.f ) );
+			draw_list->AddImage( eye, at, ImVec2( at.x + 12.f, at.y + 12.f ), ImVec2( 0.f, 0.f ), ImVec2( 1.f, 1.f ), velocity_icon );
+		}
+
+		for ( const auto& row : rows ) {
+			y += 27.f;
+			const float row_x = right - row.m_width;
+
+			velocity_pill( draw_list, row_x, y, row.m_width, 24.f );
+			velocity_inner( draw_list, row_x + 2.f, y, row.m_pill, velocity_card );
+			velocity_text( draw_list, font, row_x + 10.f, y, velocity_accent, row.m_name );
+			if ( !row.m_target.empty( ) )
+				velocity_text( draw_list, font, row_x + 10.f + row.m_name_width, y, velocity_dim, row.m_target );
+
+			if ( row.m_avatar ) {
+				const ImVec2 at( row_x + 2.f + row.m_pill + 2.f, y + 2.f );
+				draw_list->AddImageRounded( row.m_avatar, at, ImVec2( at.x + 20.f, at.y + 20.f ), ImVec2( 0.f, 0.f ), ImVec2( 1.f, 1.f ), IM_COL32_WHITE, 6.f );
+			}
+		}
+	}
+	g_render.end_stretch_block( block );
+}
+
+/* murky menu.cpp RenderWatermark: Tahoma 12 mono, outlined, 2 px off the top right corner */
+void n_misc::impl_t::draw_watermark_murky( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_tahoma_12 ];
+	if ( !font )
+		return;
+
+	std::string text = watermark_brand( );
+	for ( const int bit : { wm_user, wm_map, wm_ping, wm_velocity, wm_fps, wm_tick, wm_time } )
+		if ( GET_VARIABLE( g_variables.m_watermark_murky_flags, int ) & bit )
+			if ( const wm_part_t part = wm_part( bit, g_utilities.get_average_fps( ImGui::GetIO( ) ), wm_ping_ms( ), wm_speed( ) ); !part.m_value.empty( ) )
+				text += " | " + part.m_value + part.m_unit;
+
+	const ImVec2 size = font->CalcTextSizeA( font->FontSize, FLT_MAX, 0.f, text.c_str( ) );
+	const ImVec2 pos( g_ctx.m_width - 2.f - size.x, 2.f );
+	g_watermark_box = ImVec4( pos.x - 1.f, pos.y - 1.f, pos.x + size.x + 1.f, pos.y + size.y + 1.f );
+
+	const auto draw_list = ImGui::GetForegroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	murky_text( draw_list, font, pos, text );
+	g_render.end_stretch_block( block );
+}
+
+/* murky overlay.cpp SpectatorList: "name >> target", Tahoma 13 mono, outlined, x 2, y 320 ( its slider default ), 15 px rows */
+void n_misc::impl_t::draw_spectator_list_murky( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_havoc_tahoma_13 ];
+	if ( !font )
+		return;
+
+	std::vector< spectator_entry_t > entries{ };
+	collect_spectators( entries );
+	if ( entries.empty( ) )
+		return;
+
+	std::vector< std::string > rows{ };
+	float width = 0.f;
+	for ( const auto& entry : entries ) {
+		const auto& row = rows.emplace_back( GET_VARIABLE( g_variables.m_spectators_list_show_target, bool ) ? entry.m_name + " >> " + entry.m_target_name
+		                                                                                                     : entry.m_name );
+		width           = ImMax( width, font->CalcTextSizeA( font->FontSize, FLT_MAX, 0.f, row.c_str( ) ).x );
+	}
+
+	const float step = font->FontSize + 2.f;
+	ImVec2 pos( 2.f, 320.f );
+
+	if ( GET_VARIABLE( g_variables.m_spectators_list_free_pos, bool ) ) {
+		drag_placed_panel( width, step * static_cast< float >( rows.size( ) ) );
+		pos = ImVec2( static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_x, int ) ),
+		              static_cast< float >( GET_VARIABLE( g_variables.m_spectators_list_y, int ) ) );
+	}
+
+	const auto draw_list = ImGui::GetBackgroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	for ( const auto& row : rows ) {
+		murky_text( draw_list, font, pos, row );
+		pos.y += step;
+	}
+	g_render.end_stretch_block( block );
+}
+
+/* nonagon menu.cpp RenderWatermark: Verdana 15, box measured at 16 px ( text + 0, line + 5 ), text at ( 8, 2 ), 100 px glow in its menu
+   colour, slot ( w - 372, h - 30 ). no spectator list in that source */
+void n_misc::impl_t::draw_watermark_nonagon( )
+{
+	const auto font = g_render.m_fonts[ e_font_names::font_name_nonagon_verdana_15 ];
+	if ( !font || !( g_interfaces.m_engine_client->is_in_game( ) || g_menu.m_opened ) )
+		return;
+
+	const int flags  = GET_VARIABLE( g_variables.m_watermark_nonagon_flags, int );
+	std::string text = watermark_brand( );
+
+	for ( const int bit : { wm_user, wm_map, wm_ping, wm_velocity, wm_fps, wm_tick, wm_time } ) {
+		if ( !( flags & bit ) )
+			continue;
+
+		const wm_part_t part = wm_part( bit, g_utilities.get_average_fps( ImGui::GetIO( ) ), wm_ping_ms( ), wm_speed( ) );
+		if ( bit == wm_ping )
+			text += " | Ping:" + part.m_value;
+		else if ( bit == wm_time )
+			text += std::format( " | {}:{:02}", part.m_value, static_cast< int >( std::time( nullptr ) % 60 ) );
+		else if ( !part.m_value.empty( ) )
+			text += " | " + part.m_value + part.m_unit;
+	}
+
+	const ImVec2 size = font->CalcTextSizeA( 16.f, FLT_MAX, 0.f, text.c_str( ) );
+	const ImVec2 slot( ImMax( g_ctx.m_width - 372.f, 0.f ), ImMax( g_ctx.m_height - 30.f, 0.f ) );
+	const ImVec2 min = wm_place( g_variables.m_watermark_nonagon_x, g_variables.m_watermark_nonagon_y, slot, size.x, size.y + 5.f );
+	const ImVec2 max( min.x + size.x, min.y + size.y + 5.f );
+	g_watermark_box = ImVec4( min.x, min.y, max.x, max.y );
+
+	const auto draw_list = ImGui::GetForegroundDrawList( );
+	const auto block     = g_render.begin_stretch_block( draw_list );
+	nonagon_box( draw_list, min, max );
+	draw_list->AddText( font, 15.f, ImVec2( min.x + 8.f, min.y + 2.f ), IM_COL32( 133, 133, 133, 255 ), text.c_str( ) );
+	g_render.end_stretch_block( block );
+}
+/* ---- end celerity / velocity / murky / nonagon ---- */
+
 bool n_misc::media_player_donor_look( const int style, media_look_t& look )
 {
 	const ImVec4 accent = ImGui::GetStyleColorVec4( ImGuiCol_::ImGuiCol_Accent );
@@ -7402,6 +8128,11 @@ bool n_misc::media_player_donor_look( const int style, media_look_t& look )
 	case 26: look = { false, IM_COL32( 255, 255, 255, 255 ), IM_COL32( 180, 180, 180, 255 ), 1 }; return true;
 	/* primordial has no music panel: wm chrome box ( frame case 27 ), wm text ( 220 ) title, accent artist, font flag 0x80 drop shadow */
 	case 27: look = { true, IM_COL32( 220, 220, 220, 255 ), ImColor( accent.x, accent.y, accent.z, 1.f ), 1 }; return true;
+	/* no music panel in any of these four: their wm chrome + text colours */
+	case 28: look = { true, IM_COL32( 220, 225, 230, 255 ), IM_COL32( 167, 186, 255, 255 ), 1 }; return true;
+	case 29: look = { true, velocity_accent, velocity_dim, 0 }; return true;
+	case 30: look = { false, IM_COL32( 255, 255, 255, 255 ), IM_COL32( 255, 255, 255, 255 ), 2 }; return true;
+	case 31: look = { true, IM_COL32( 133, 133, 133, 255 ), IM_COL32( 133, 133, 133, 255 ), 0 }; return true;
 	default: return false;
 	}
 }
@@ -7683,6 +8414,12 @@ void n_misc::media_player_donor_frame( ImDrawList* list, const ImVec2 min, const
 	case 24: grimoire_box( list, min.x, min.y, max.x - min.x, max.y - min.y ); break;
 	case 25: datashell_box( list, min, max ); break;
 	case 27: primordial_box( list, min, max ); break;
+	case 28: celerity_box( list, min, max, 18.f, 12, 16.f, 120 ); break;
+	case 29:
+		velocity_pill( list, min.x, min.y, max.x - min.x, max.y - min.y );
+		list->AddRectFilled( ImVec2( min.x + 2.f, min.y + 2.f ), ImVec2( max.x - 2.f, max.y - 2.f ), velocity_card, 6.f );
+		break;
+	case 31: nonagon_box( list, min, max ); break;
 	default: break;
 	}
 }

@@ -147,6 +147,9 @@ void looks( )
 	check( near_to( n_blind_wire::look( 1.f, 1.f, smoke, flash ).m_rgb[ 0 ], 1.f ), "full flash wins over smoke" );
 	check( n_blind_wire::look( 1.f, 0.f, off, flash ).m_alpha == 0.f && n_blind_wire::look( 0.f, 1.f, smoke, off ).m_alpha == 0.f, "each toggle alone" );
 	check( n_blind_wire::look( NAN, NAN, smoke, flash ).m_alpha == 0.f, "nan = nothing" );
+	check( n_blind_wire::wait_for_white( true, 1.f ) && n_blind_wire::wait_for_white( true, 0.16f ), "playing + flashed = lines after the white" );
+	check( !n_blind_wire::wait_for_white( false, 1.f ), "spectating: white is under the hud point already" );
+	check( !n_blind_wire::wait_for_white( true, 0.f ) && !n_blind_wire::wait_for_white( true, NAN ), "smoke only = under the hud" );
 }
 
 /* the game's alpha falls 1.0 / s after leaving. every = paints per game update ( 1 = each frame, 5 = 64 hz under 320 fps ) */

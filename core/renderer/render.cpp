@@ -502,6 +502,32 @@ static void draw_at_size( ImFont* font, const float size )
 	font->BuildLookupTable( );
 }
 
+/* celerity bakes with stb_truetype: advances stay fractional, the freetype builder rounds them up */
+static void fractional_advances( ImFont* font, const unsigned char* data, const int size )
+{
+	FT_Library library = nullptr;
+	if ( !font || FT_Init_FreeType( &library ) )
+		return;
+
+	FT_Face face = nullptr;
+	if ( !FT_New_Memory_Face( library, data, size, 0, &face ) ) {
+		const float scale = font->FontSize / static_cast< float >( face->ascender - face->descender );
+
+		for ( ImFontGlyph& glyph : font->Glyphs ) {
+			const unsigned int c = glyph.Codepoint;
+			if ( c < 0x20 || ( c > 0xff && c < 0x400 ) || c > 0x52f )
+				continue;
+			if ( const FT_UInt index = FT_Get_Char_Index( face, c ); index && !FT_Load_Glyph( face, index, FT_LOAD_NO_SCALE ) )
+				glyph.AdvanceX = static_cast< float >( face->glyph->advance.x ) * scale;
+		}
+
+		font->BuildLookupTable( );
+		FT_Done_Face( face );
+	}
+
+	FT_Done_FreeType( library );
+}
+
 static bool build_fonts( font_set_t& set, const font_request_t& request )
 {
 	ImFontAtlas* const atlas = set.m_atlas = IM_NEW( ImFontAtlas )( );
@@ -787,6 +813,33 @@ static bool build_fonts( font_set_t& set, const font_request_t& request )
 	}
 
 	{
+		/* celerity fonts.cpp: Geist 17 unhinted ( stb ) x1.2 coverage, fa solid 14 merged */
+		ImFontConfig celerity_config         = { };
+		celerity_config.FontDataOwnedByAtlas = false;
+		celerity_config.RasterizerMultiply   = 1.2f;
+		celerity_config.FontBuilderFlags     = ImGuiFreeTypeBuilderFlags::ImGuiFreeTypeBuilderFlags_NoHinting;
+
+		fonts[ e_font_names::font_name_celerity_geist_17 ] = atlas->AddFontFromMemoryTTF(
+			const_cast< unsigned char* >( geist_semibold ), sizeof( geist_semibold ), 17.f, &celerity_config, atlas->GetGlyphRangesCyrillic( ) );
+
+		static const ImWchar celerity_icon_ranges[] = { 0xe0e3, 0xe0e3, 0xf017, 0xf017, 0xf1eb, 0xf1eb, 0 };
+		celerity_config.MergeMode  = true;
+		celerity_config.PixelSnapH = true;
+		atlas->AddFontFromMemoryTTF( const_cast< unsigned char* >( celerity_icons ), sizeof( celerity_icons ), 14.f, &celerity_config, celerity_icon_ranges );
+		merge_extended_glyphs( atlas, 17.f, celerity_config.FontBuilderFlags, e_glyph_tier::glyph_tier_full );
+
+		/* velocity xdraw load_font: FT_LOAD_TARGET_NORMAL | FT_LOAD_FORCE_AUTOHINT */
+		fonts[ e_font_names::font_name_velocity_inter_15 ] = add_donor_font( velocity_inter_semibold, sizeof( velocity_inter_semibold ), 15.f,
+		                                                                     ImGuiFreeTypeBuilderFlags::ImGuiFreeTypeBuilderFlags_ForceAutoHint );
+
+		ImFontConfig nonagon_config     = { };
+		nonagon_config.FontBuilderFlags = ImGuiFreeTypeBuilderFlags::ImGuiFreeTypeBuilderFlags_LightHinting;
+		fonts[ e_font_names::font_name_nonagon_verdana_15 ] = atlas->AddFontFromMemoryCompressedTTF(
+			verdana_compressed_data, verdana_compressed_size, 15.f, &nonagon_config, atlas->GetGlyphRangesCyrillic( ) );
+		merge_extended_glyphs( atlas, 15.f, nonagon_config.FontBuilderFlags, e_glyph_tier::glyph_tier_basic );
+	}
+
+	{
 		/* fpsoverlay minesweeper cell numbers: tahoma bold 19, digits 1-8 only */
 		static const ImWchar minesweeper_ranges[] = { '1', '8', 0 };
 		ImFontConfig minesweeper_config = { };
@@ -869,6 +922,7 @@ static bool build_fonts( font_set_t& set, const font_request_t& request )
 	}
 
 	draw_at_size( fonts[ e_font_names::font_name_aventum_verdana_14 ], 12.f );
+	fractional_advances( fonts[ e_font_names::font_name_celerity_geist_17 ], geist_semibold, sizeof( geist_semibold ) );
 	return true;
 }
 

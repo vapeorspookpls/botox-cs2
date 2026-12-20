@@ -71,6 +71,9 @@ enum e_font_names {
 	font_name_datashell_verdana_bd_12,
 	font_name_primordial_tahoma_13,
 	font_name_aventum_verdana_14,
+	font_name_celerity_geist_17,
+	font_name_velocity_inter_15,
+	font_name_nonagon_verdana_15,
 	font_name_max
 };
 
@@ -172,3 +175,6 @@ const ImFont* botox_dpi_twin( const ImFont* font, const ImDrawList* list, const 
 
 /* menu background blur ( botox misc screen pass ), false = not drawn */
 bool screen_blur_fullscreen_smooth( ImDrawList* list, ImU32 tint, float amount );
+
+/* rounded rect of blurred backdrop ( celerity / velocity dual kawase ), nothing drawn while the shaders compile */
+void screen_blur_panel( ImDrawList* list, ImVec2 min, ImVec2 max, float rounding );

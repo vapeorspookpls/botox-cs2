@@ -17,7 +17,11 @@ namespace n_blind_wire
 	void preload( );
 	/* render thread, lock held, every Present: map upload / release, never on the frame a flash hits */
 	void on_present( );
-	/* render thread at the hud point, lock held */
+	/* DrawFlashEffect's return address: tells which view gets the white this time */
+	void on_draw_flash( const void* caller );
+	/* render thread at the hud point, lock held. white still to come after the hud = kept for run_late */
 	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
+	/* render thread at Present, lock held, over the white */
+	bool run_late( n_fx::frame_t& frame );
 	void release( );
 }

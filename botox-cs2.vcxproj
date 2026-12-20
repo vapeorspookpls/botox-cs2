@@ -404,6 +404,7 @@
     <ClInclude Include="core\config\vars_vp_rain.inc" />
     <ClInclude Include="core\config\vars_vp_sky.inc" />
     <ClInclude Include="core\features\aimbot\aim_step.h" />
+    <ClInclude Include="core\features\aimbot\hit_chance.h" />
     <ClInclude Include="core\features\indicators\jump_stamina_core.h" />
     <ClInclude Include="core\features\misc\team_damage.h" />
     <ClInclude Include="core\features\movement\head_surf\hull_faces.h" />
@@ -649,7 +650,9 @@
     <ClInclude Include="ext\fonts\dna_montserrat_medium.h" />
     <ClInclude Include="ext\fonts\droid_sans_bold.h" />
     <ClInclude Include="ext\fonts\inter_bold.h" />
+    <ClInclude Include="ext\fonts\geist_semibold.h" />
     <ClInclude Include="ext\fonts\inter_medium.h" />
+    <ClInclude Include="ext\fonts\velocity_inter_semibold.h" />
     <ClInclude Include="ext\fonts\inter_semibold.h" />
     <ClInclude Include="ext\fonts\mc_font_ttf.h" />
     <ClInclude Include="ext\fonts\montserrat_medium_italic.h" />

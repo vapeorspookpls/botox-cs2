@@ -35,7 +35,7 @@ namespace n_hud
 		bool m_in_game = false, m_local = false, m_alive = false, m_scoped = false, m_sniper = false;
 		int m_local_index = 0, m_local_team = 0, m_ping = 0, m_shots_fired = 0;
 		std::uint64_t m_local_steam_id = 0;
-		std::string m_local_name{ };
+		std::string m_local_name{ }, m_map{ };
 		float m_velocity[ 3 ]{ };
 		float m_speed = 0.f;
 		int m_flags   = 0;

@@ -79,6 +79,10 @@ namespace
 			case 25: font = f( e_font_names::font_name_datashell_verdana_bd_12 ); break;
 			case 26: font = f( e_font_names::font_name_tahoma_12 ); break;
 			case 27: font = f( e_font_names::font_name_primordial_tahoma_13 ); break;
+			case 28: font = f( e_font_names::font_name_celerity_geist_17 ); break;
+			case 29: font = f( e_font_names::font_name_velocity_inter_15 ); break;
+			case 30: font = f( e_font_names::font_name_tahoma_12 ); break;
+			case 31: font = f( e_font_names::font_name_nonagon_verdana_15 ); break;
 			default: break;
 			}
 		}

@@ -1472,7 +1472,14 @@ void n_menu::impl_t::tab_aimbot( )
 	if ( menu_group_begin( "triggerbot" ) ) {
 		ImGui::Checkbox( "enable triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_enable, bool ) );
 		ImGui::Keybind( "triggerbot key", &GET_VARIABLE( g_variables.m_triggerbot_key, key_bind_t ) );
+		ImGui::MultiCombo( "hitboxes##triggerbot", GET_VARIABLE( g_variables.m_triggerbot_hitboxes, std::vector< bool > ),
+		                   { "head", "chest", "stomach", "arms", "legs" }, 5 );
+		ImGui::SliderInt( "hit chance##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_hitchance, int ), 0, 100, "%d%%" );
 		ImGui::SliderInt( "delay##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_delay_ms, int ), 0, 500, "%d ms" );
+		ImGui::Checkbox( "snipers only when scoped##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_scoped_only, bool ) );
+		ImGui::Checkbox( "shoot through walls##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_autowall, bool ) );
+		if ( GET_VARIABLE( g_variables.m_triggerbot_autowall, bool ) )
+			ImGui::SliderInt( "min damage##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_min_damage, int ), 1, 100 );
 		ImGui::Checkbox( "target teammates##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_teammates, bool ) );
 	}
 	menu_group_end( );
@@ -1525,13 +1532,13 @@ void n_menu::impl_t::tab_misc( )
 				"watermark settings",
 				[]( ) {
 					auto& style = GET_VARIABLE( g_variables.m_watermark_style, int );
-					if ( style < 0 || style > 27 )
+					if ( style < 0 || style > 31 )
 						style = 0;
 
 					ImGui::Combo( "style##watermark style", &style,
 					              "default\0kamibebra\0clarity\0clarity v2\0delusional\0interwebz\0havoc\0onetap\0airflow\0ev0lve\0legendware\0"
 					              "interium\0skebob\0cumidere\0illusory\0lumi\0billware\0dna\0dna clarity\0cucumber\0howeweware\0gamesense\0millionware v1\0"
-					              "lobotomy v2\0grimoire\0datashell\0requiem\0primordial\0" );
+					              "lobotomy v2\0grimoire\0datashell\0requiem\0primordial\0celerity\0velocity\0murky\0nonagon\0" );
 
 					{
 						static char name_buffer[ 25 ] = { };
@@ -1539,6 +1546,8 @@ void n_menu::impl_t::tab_misc( )
 
 						text_buffer_sync( "name##watermark text", name_var, name_buffer, sizeof( name_buffer ), "botox" );
 					}
+
+					bool shows_user = false;
 
 					if ( style == 0 || style == 2 || style == 15 ) {
 						ImGui::Checkbox( "user##watermark user", &GET_VARIABLE( g_variables.m_watermark_user, bool ) );
@@ -1601,6 +1610,25 @@ void n_menu::impl_t::tab_misc( )
 						ImGui::Checkbox( "tickrate##watermark datashell", &GET_VARIABLE( g_variables.m_watermark_tickrate, bool ) );
 					}
 
+					if ( style >= 28 ) { /* bits = e_wm_part */
+						const std::uint32_t flag_vars[] = { g_variables.m_watermark_celerity_flags, g_variables.m_watermark_velocity_flags,
+							                                  g_variables.m_watermark_murky_flags, g_variables.m_watermark_nonagon_flags };
+						auto& flags = GET_VARIABLE( flag_vars[ style - 28 ], int );
+						ImGui::CheckboxFlags( "user##watermark parts", &flags, 1 );
+						ImGui::CheckboxFlags( "map##watermark parts", &flags, 2 );
+						ImGui::CheckboxFlags( "ping##watermark parts", &flags, 4 );
+						ImGui::CheckboxFlags( "velocity##watermark parts", &flags, 8 );
+						ImGui::CheckboxFlags( "fps##watermark parts", &flags, 16 );
+						ImGui::CheckboxFlags( "tickrate##watermark parts", &flags, 32 );
+						ImGui::CheckboxFlags( "time##watermark parts", &flags, 64 );
+						shows_user = flags & 1;
+
+						if ( ( style == 28 || style == 31 ) && ImGui::Button( "reset position##watermark parts", ImVec2( -1.f, 15.f ) ) ) {
+							GET_VARIABLE( style == 28 ? g_variables.m_watermark_celerity_x : g_variables.m_watermark_nonagon_x, int ) = -1;
+							GET_VARIABLE( style == 28 ? g_variables.m_watermark_celerity_y : g_variables.m_watermark_nonagon_y, int ) = -1;
+						}
+					}
+
 					if ( style == 12 )
 						ImGui::Checkbox( "typing effect##watermark skebob", &GET_VARIABLE( g_variables.m_watermark_skebob_typing, bool ) );
 
@@ -1615,7 +1643,7 @@ void n_menu::impl_t::tab_misc( )
 					if ( label_style )
 						ImGui::Combo( "label##watermark label", &label, "time\0fps\0user\0none\0" );
 
-					const bool shows_user = ( ( style == 0 || style == 2 || style == 15 || style == 21 || style == 22 || style == 23 || style == 24 ) && GET_VARIABLE( g_variables.m_watermark_user, bool ) ) ||
+					shows_user = shows_user || ( ( style == 0 || style == 2 || style == 15 || style == 21 || style == 22 || style == 23 || style == 24 ) && GET_VARIABLE( g_variables.m_watermark_user, bool ) ) ||
 					                        style == 12 ||
 					                        ( style == 1 && ( GET_VARIABLE( g_variables.m_watermark_kami_show_flags, int ) & 1 ) ) || style == 3 ||
 					                        style == 8 || style == 10 || style == 17 || style == 18 || style == 19 || style == 20 || style == 27 ||
@@ -1786,14 +1814,14 @@ void n_menu::impl_t::tab_misc( )
 						ImGui::Combo( "listed players##spectatorlist player", &GET_VARIABLE( g_variables.m_spectators_list_type, int ),
 					                  "all spectators\0local spectators\0" );
 
-					if ( GET_VARIABLE( g_variables.m_spectators_list_style, int ) > 38 )
+					if ( GET_VARIABLE( g_variables.m_spectators_list_style, int ) > 41 )
 						GET_VARIABLE( g_variables.m_spectators_list_style, int ) = 0;
 
 					ImGui::Combo( "style##spectatorlist style", &GET_VARIABLE( g_variables.m_spectators_list_style, int ),
 				                  "default\0delusional\0interwebz\0windows xp\0clarity\0chillware\0lobotomy v2\0kamibebra\0eyes\0cumhacck\0clarity v2\0"
 				                  "airplane\0bhop cheat\0millionware\0aimware\0havoc\0onetap\0airflow\0ev0lve\0legendware\0interium\0chillware v2\0"
 				                  "skebob\0cumidere\0illusory\0lumi\0billware\0inkabanium\0dna\0cucumber\0howeweware\0gamesense\0kamidere\0millionware v1\0"
-				                  "hotwheels v1\0grimoire\0datashell\0requiem\0primordial\0" );
+				                  "hotwheels v1\0grimoire\0datashell\0requiem\0primordial\0celerity\0velocity\0murky\0" );
 
 					const int style = GET_VARIABLE( g_variables.m_spectators_list_style, int );
 
@@ -1806,7 +1834,7 @@ void n_menu::impl_t::tab_misc( )
 
 					if ( style == 1 || style == 2 || style == 3 || style == 4 || style == 15 || style == 22 || style == 23 || style == 24 || style == 26 || style == 28 ||
 					     style == 29 || style == 30 || style == 31 || style == 32 || style == 33 || style == 34 || style == 35 || style == 36 || style == 37 ||
-					     style == 38 || ( style == 25 && GET_VARIABLE( g_variables.m_spectators_lumi_type, int ) != 1 ) )
+					     style >= 38 || ( style == 25 && GET_VARIABLE( g_variables.m_spectators_lumi_type, int ) != 1 ) )
 						ImGui::Checkbox( "show targets##spectatorlist targets",
 						                 &GET_VARIABLE( g_variables.m_spectators_list_show_target, bool ) );
 
@@ -1817,7 +1845,7 @@ void n_menu::impl_t::tab_misc( )
 
 					if ( ( style == 0 && GET_VARIABLE( g_variables.m_spectators_list_type, int ) == 0 ) || style == 4 || style == 5 || style == 6 ||
 					     style == 11 || style == 15 || style == 17 || style == 18 || style == 21 || style == 22 || style == 23 || style == 25 ||
-					     style == 26 || style == 27 || style == 28 || style == 29 || style == 30 || style == 31 || style == 32 || style == 34 || style == 35 || style == 36 || style == 37 || style == 38 )
+					     style == 26 || style == 27 || style == 28 || style == 29 || style == 30 || style == 31 || style == 32 || style == 34 || style == 35 || style == 36 || style == 37 || style == 38 || style == 39 || style == 40 )
 						ImGui::Checkbox( "always show##spectatorlist always show", &GET_VARIABLE( g_variables.m_spectators_list_always_show, bool ) );
 
 					if ( style == 38 ) { /* primordial "Show Mode" / "Transparency" / "Disable Header" */
@@ -1827,6 +1855,12 @@ void n_menu::impl_t::tab_misc( )
 						ImGui::Checkbox( "disable header##spectatorlist primordial",
 						                 &GET_VARIABLE( g_variables.m_spectators_primordial_disable_header, bool ) );
 					}
+
+					if ( style == 40 )
+						ImGui::Checkbox( "spectator avatars##spectatorlist velocity", &GET_VARIABLE( g_variables.m_spectators_velocity_avatars, bool ) );
+
+					if ( style == 40 || style == 41 )
+						ImGui::Checkbox( "free position##spectatorlist free pos", &GET_VARIABLE( g_variables.m_spectators_list_free_pos, bool ) );
 
 					if ( style == 34 )
 						ImGui::SliderFloat( "gap##spectatorlist hotwheels", &GET_VARIABLE( g_variables.m_spectators_hotwheels_gap, float ), 0.f, 20.f, "%.0f px" );

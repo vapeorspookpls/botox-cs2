@@ -80,6 +80,9 @@ void n_fx::run_chain( frame_t& frame )
 	gpu_mark( "bloom" );
 	n_color_correction::run( frame );
 	gpu_mark( "color" );
+	/* last: the game's flash white is in the picture by now */
+	n_blind_wire::run_late( frame );
+	gpu_mark( "blind wire late" );
 }
 
 /* render thread, inside the imgui frame before RenderDrawData */

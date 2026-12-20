@@ -20,3 +20,5 @@
 #include "pt_root_ui_bold.h"
 #include "dna_clarity_icon.h"
 #include "montserrat_medium_italic.h"
+#include "geist_semibold.h"
+#include "velocity_inter_semibold.h"

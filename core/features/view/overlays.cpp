@@ -533,3 +533,5 @@ void n_view::overlays_render( )
 	net_graph( s );
 	fps_warning( s );
 }
+
+bool n_view::weapon_cone( void* weapon, float& total ) { return weapon && weapon_spread( static_cast< C_BaseEntity* >( weapon ), total ); }

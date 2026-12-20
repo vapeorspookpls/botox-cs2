@@ -401,6 +401,7 @@ namespace
 			hitbox_shape_t s;
 			s.frame  = xf[ i ].ToMatrix3x4( );
 			s.radius = boxes[ i ].Radius;
+			s.group  = boxes[ i ].GroupID;
 			s.mins   = boxes[ i ].Mins;
 			s.maxs   = boxes[ i ].Maxs;
 			Math::VectorTransform( s.mins, s.frame, s.a );

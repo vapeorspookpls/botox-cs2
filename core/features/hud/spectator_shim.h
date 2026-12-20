@@ -7,6 +7,7 @@
 #include <urlmon.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <cmath>
@@ -84,6 +85,7 @@ namespace n_hud_shim
 	inline c_base_entity entities[ 65 ]{ };
 	inline int ping_ms = 0;
 	inline bool in_game = false;
+	inline std::string map_name{ };
 
 	struct net_channel_t {
 		bool is_loopback( ) const { return false; }
@@ -322,6 +324,10 @@ namespace n_misc
 		void draw_watermark_datashell( );
 		void draw_watermark_requiem( );
 		void draw_watermark_primordial( );
+		void draw_watermark_celerity( );
+		void draw_watermark_velocity( );
+		void draw_watermark_murky( );
+		void draw_watermark_nonagon( );
 		void draw_watermark_gif( );
 		void draw_screen_images( );
 
@@ -370,6 +376,9 @@ namespace n_misc
 		void draw_spectator_list_datashell( );
 		void draw_spectator_list_requiem( );
 		void draw_spectator_list_primordial( );
+		void draw_spectator_list_celerity( );
+		void draw_spectator_list_velocity( );
+		void draw_spectator_list_murky( );
 
 		void release_spectator_textures( bool textures_only = false );
 	};

@@ -5,6 +5,7 @@
 #include "../esp/preview_model.h"
 #include "../misc/misc.h"
 #include "../hud/hud.h"
+#include "../screen/blind_wire.h"
 #include "../world/vp_grenadefx.h"
 #include "../world/vp_sky.h"
 
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <intrin.h>
 #include <thread>
 
 namespace
@@ -246,6 +248,7 @@ namespace
 
 	void __fastcall hk_draw_flash( void* a, int b, void* c, void* d, void* e )
 	{
+		n_blind_wire::on_draw_flash( _ReturnAddress( ) );
 		if ( !GET_VARIABLE( g_variables.m_remove_flash, bool ) || g_ctx.m_unloading || !EntitySystem::pEntitySystem ) {
 			n_vp_grenadefx::on_draw_flash( );
 			return o_draw_flash( a, b, c, d, e );
