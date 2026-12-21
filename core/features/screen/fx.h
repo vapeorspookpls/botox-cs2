@@ -10,6 +10,7 @@
 #include <string>
 
 #include "gun_sample.h"
+#include "../world/vp_sky.h"
 
 /* d3d11 screen pass plumbing. every call below: render thread, under n_fx::g_lock, n_fx::g_dead false */
 namespace n_fx
@@ -188,8 +189,28 @@ namespace n_reflections
 {
 	void preload( );
 	bool wanted( );
+	/* render thread, right before the game draws its crosshair into the 3d picture: keep that picture. takes over the rtv ref */
+	void before_crosshair( ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv );
+	/* render thread at the hud point, before any pass touched the picture: which pixels are crosshair */
+	void find_crosshair( n_fx::frame_t& frame );
 	/* render thread at the hud point. view_proj recorded with this frame, nullptr = live. true = drawn */
-	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
+	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const n_vp_sky::scope_t& scope );
+	void release( );
+}
+
+/* depth_fx.cpp: botox csgo emphasize + show depth, adaptive fog, depth distort + depth based channel shift */
+namespace n_depth_fx
+{
+	/* run order, view first every frame: it drops the last frame's depth */
+	enum class e_pass { view, fog, warp };
+
+	void preload( );
+	/* any of them */
+	bool wanted( );
+	/* game thread: clock for the animated ones */
+	void on_override_view( );
+	/* render thread at the hud point, does nothing while its effect is off. view_proj recorded with this frame, nullptr = live. true = drawn */
+	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], e_pass pass );
 	void release( );
 }
 
@@ -215,6 +236,8 @@ namespace n_scene_depth
 	void on_present( UINT width, UINT height );
 	/* render thread at the hud point. false = no copy this frame */
 	bool get( view_t& out );
+	/* get hands this 1x copy out instead ( sniper lens, scene_cover.cpp ), nullptr = the real one */
+	void replace( ID3D11ShaderResourceView* srv, UINT width, UINT height );
 	/* slice of the depth buffer the world is drawn into ( viewport min / max depth ) */
 	void range( float& low, float& high );
 	/* the viewmodel's own slice: gun pixels sit in 0 .. this. 0 = not seen yet */
@@ -232,6 +255,8 @@ namespace n_hud_point
 	void on_present( );
 	/* this frame's picture was mirrored at the hud point ( flip world ). read before on_present */
 	bool flipped( );
+	/* module setup: crosshair layer hook */
+	void setup( );
 	void on_override_view( );
 	/* unload thread, lock NOT held */
 	void shutdown( );

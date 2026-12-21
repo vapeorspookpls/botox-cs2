@@ -242,6 +242,8 @@ void n_vp_grenadefx::smoke_alpha::on_present( )
 
 bool n_vp_grenadefx::smoke_alpha::wants( ) { return g.m_want; }
 
+float n_vp_grenadefx::smoke_alpha::opacity( ) { return g.m_want ? g.m_opacity : 1.f; }
+
 void n_vp_grenadefx::smoke_alpha::on_layer( const bool final_pass )
 {
 	if ( final_pass ) {

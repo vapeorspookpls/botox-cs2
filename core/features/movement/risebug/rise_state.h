@@ -46,6 +46,9 @@ namespace RiseBugCore
 		float StartForward = 0.f;
 		float StartLeft = 0.f;
 		uint32_t Command = 0;             // the cmd the plan is in (written again on every later pass)
+		uint32_t SentCommand = 0;         // the first pass wrote it, with this view and these buttons (value / changed / scroll)
+		Vector3D SentView;
+		uint64_t SentButtons[3] = {};
 
 		// what the plan was tried with and what came out
 		TrickCore::TrialResult Tested;

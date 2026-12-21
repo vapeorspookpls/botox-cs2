@@ -257,6 +257,7 @@ namespace
 	ID3D11ShaderResourceView* g_srv = nullptr;
 	D3D11_TEXTURE2D_DESC g_copy_desc{ };
 	bool g_copy_failed_logged = false;
+	n_scene_depth::view_t g_replaced{ }; /* render thread, no ref: owner takes it back the same frame */
 
 	void release_copy( )
 	{
@@ -648,6 +649,11 @@ bool n_scene_depth::get( view_t& out )
 	out = { };
 	if ( g_state.load( ) != 1 )
 		return false;
+	if ( g_replaced.m_srv ) {
+		g_replaced.m_srv->AddRef( );
+		out = g_replaced;
+		return true;
+	}
 
 	/* main may still be bound on the immediate context: its last draws only reach the copy now */
 	if ( context_state_t* const state = state_of( g_immediate ) )
@@ -665,6 +671,11 @@ bool n_scene_depth::get( view_t& out )
 	out.m_height  = g_copy_desc.Height;
 	out.m_samples = g_copy_desc.SampleDesc.Count;
 	return true;
+}
+
+void n_scene_depth::replace( ID3D11ShaderResourceView* srv, const UINT width, const UINT height )
+{
+	g_replaced = { srv, width, height, 1 };
 }
 
 void n_scene_depth::range( float& low, float& high )

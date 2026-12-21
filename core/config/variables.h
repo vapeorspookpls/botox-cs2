@@ -733,6 +733,95 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_reflections_viewmodel, false );
 		ADD_VARIABLE( bool, m_reflections_debug, false );
 
+		/* botox csgo names + defaults ( depth_fx.cpp ) */
+		ADD_VARIABLE( bool, m_emphasize, false );
+		ADD_VARIABLE( float, m_emphasize_focus_depth, 0.f );
+		ADD_VARIABLE( float, m_emphasize_focus_range, 0.f );
+		ADD_VARIABLE( float, m_emphasize_focus_edge, 0.001f );
+		ADD_VARIABLE( bool, m_emphasize_spherical, true );
+		ADD_VARIABLE( int, m_emphasize_sphere_fov, 180 );
+		ADD_VARIABLE( float, m_emphasize_sphere_x, 0.537f );
+		ADD_VARIABLE( float, m_emphasize_sphere_y, 0.5f );
+		ADD_VARIABLE( c_color, m_emphasize_blend_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( float, m_emphasize_blend_factor, 0.2f );
+		ADD_VARIABLE( float, m_emphasize_effect_factor, 1.f );
+		ADD_VARIABLE( bool, m_emphasize_viewmodel, false );
+
+		ADD_VARIABLE( bool, m_show_depth, false );
+		ADD_VARIABLE( int, m_show_depth_present_type, 0 );
+		ADD_VARIABLE( bool, m_show_depth_blend, false );
+		ADD_VARIABLE( bool, m_show_depth_live_preview, false );
+		ADD_VARIABLE( bool, m_show_depth_upside_down, false );
+		ADD_VARIABLE( bool, m_show_depth_reversed, false );
+		ADD_VARIABLE( bool, m_show_depth_logarithmic, false );
+		ADD_VARIABLE( float, m_show_depth_scale_x, 1.f );
+		ADD_VARIABLE( float, m_show_depth_scale_y, 1.f );
+		ADD_VARIABLE( int, m_show_depth_offset_x, 0 );
+		ADD_VARIABLE( int, m_show_depth_offset_y, 0 );
+		ADD_VARIABLE( float, m_show_depth_far_plane, 1000.f );
+		ADD_VARIABLE( float, m_show_depth_multiplier, 1.f );
+
+		ADD_VARIABLE( bool, m_adaptive_fog, false );
+		ADD_VARIABLE( c_color, m_adaptive_fog_color, c_color( 230, 230, 230, 255 ) );
+		ADD_VARIABLE( float, m_adaptive_fog_max, 0.8f );
+		ADD_VARIABLE( float, m_adaptive_fog_curve, 1.5f );
+		ADD_VARIABLE( float, m_adaptive_fog_start, 0.05f );
+		ADD_VARIABLE( float, m_adaptive_fog_bloom_threshold, 10.25f );
+		ADD_VARIABLE( float, m_adaptive_fog_bloom_power, 10.f );
+		ADD_VARIABLE( float, m_adaptive_fog_bloom_width, 0.2f );
+		ADD_VARIABLE( bool, m_adaptive_fog_viewmodel, false );
+
+		ADD_VARIABLE( bool, m_depth_distort, false );
+		ADD_VARIABLE( int, m_depth_distort_effect, 1 );
+		ADD_VARIABLE( int, m_depth_distort_animate, 0 );
+		ADD_VARIABLE( float, m_depth_distort_anim_speed, 1.f );
+		ADD_VARIABLE( float, m_depth_distort_center_x, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_center_y, 0.5f );
+		ADD_VARIABLE( bool, m_depth_distort_use_offset, false );
+		ADD_VARIABLE( float, m_depth_distort_offset_x, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_offset_y, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_radius, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_tension, 1.f );
+		ADD_VARIABLE( float, m_depth_distort_magnitude, -0.5f );
+		ADD_VARIABLE( float, m_depth_distort_angle, 180.f );
+		ADD_VARIABLE( bool, m_depth_distort_inverse, false );
+		ADD_VARIABLE( float, m_depth_distort_inner_radius, 0.f );
+		ADD_VARIABLE( int, m_depth_distort_splices, 10 );
+		ADD_VARIABLE( float, m_depth_distort_amplitude, 1.f );
+		ADD_VARIABLE( float, m_depth_distort_period, 0.25f );
+		ADD_VARIABLE( float, m_depth_distort_phase, 0.f );
+		ADD_VARIABLE( int, m_depth_distort_wave_type, 1 );
+		ADD_VARIABLE( float, m_depth_distort_wave_angle, 0.f );
+		ADD_VARIABLE( float, m_depth_distort_wave_period, 3.f );
+		ADD_VARIABLE( float, m_depth_distort_wave_amplitude, 0.075f );
+		ADD_VARIABLE( float, m_depth_distort_drunk_strength_x, 25.f );
+		ADD_VARIABLE( float, m_depth_distort_drunk_strength_y, 25.f );
+		ADD_VARIABLE( float, m_depth_distort_drunk_speed, 2.f );
+		ADD_VARIABLE( float, m_depth_distort_drunk_angle, 180.f );
+		ADD_VARIABLE( float, m_depth_distort_drunk_angle_speed, 1.f );
+		ADD_VARIABLE( float, m_depth_distort_planet_rot_x, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_planet_rot_y, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_planet_rot_z, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_planet_scale, 10.f );
+		ADD_VARIABLE( float, m_depth_distort_planet_offset_x, 0.f );
+		ADD_VARIABLE( float, m_depth_distort_planet_offset_y, 0.f );
+		ADD_VARIABLE( float, m_depth_distort_planet_seam, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_slit_position, 0.5f );
+		ADD_VARIABLE( float, m_depth_distort_slit_speed, 1.f );
+		ADD_VARIABLE( int, m_depth_distort_slit_direction, 0 );
+		ADD_VARIABLE( c_color, m_depth_distort_border_color, c_color( 255, 0, 0, 255 ) );
+		ADD_VARIABLE( float, m_depth_distort_aspect, 0.f );
+		ADD_VARIABLE( float, m_depth_distort_aspect_angle, 0.f );
+		ADD_VARIABLE( int, m_depth_distort_blend, 0 );
+		ADD_VARIABLE( float, m_depth_distort_opacity, 1.f );
+		ADD_VARIABLE( int, m_depth_distort_depth_mode, 0 );
+		ADD_VARIABLE( float, m_depth_distort_depth_distance, 200.f );
+		ADD_VARIABLE( float, m_depth_distort_depth_range, 0.f );
+		ADD_VARIABLE( float, m_depth_distort_depth_ramp, 600.f );
+		ADD_VARIABLE( bool, m_depth_distort_protect, true );
+		ADD_VARIABLE( bool, m_depth_distort_fade, false );
+		ADD_VARIABLE( bool, m_depth_distort_viewmodel, false );
+
 		ADD_VARIABLE( bool, m_world_modulation, false );
 		ADD_VARIABLE( c_color, m_world_modulation_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( float, m_world_modulation_brightness, 100.f );
@@ -927,6 +1016,12 @@ namespace n_variables
 		ADD_VARIABLE( float, m_channel_shift_green_y, 0.f );
 		ADD_VARIABLE( float, m_channel_shift_blue_x, -3.f );
 		ADD_VARIABLE( float, m_channel_shift_blue_y, 0.f );
+		/* on: shift leaves color correction, runs in depth_fx.cpp */
+		ADD_VARIABLE( bool, m_channel_shift_depth, false );
+		ADD_VARIABLE( int, m_channel_shift_depth_mode, 0 );
+		ADD_VARIABLE( float, m_channel_shift_depth_distance, 200.f );
+		ADD_VARIABLE( float, m_channel_shift_depth_range, 0.f );
+		ADD_VARIABLE( float, m_channel_shift_depth_ramp, 600.f );
 
 		ADD_VARIABLE( bool, m_bloom, false );
 		ADD_VARIABLE( float, m_bloom_intensity, 1.2f );

@@ -25,6 +25,8 @@ namespace n_vp_sky
 	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const scope_t& scope );
 	/* game's sniper lens layer this frame ( view.cpp post fx hook ) */
 	void on_scope( const scope_t& scope );
+	/* constants for n_vp_sky_shader::k_scope ( zeroed rows in, c24 + c25 ), scope off = untouched */
+	void scope_rows( const scope_t& scope, float rows[ 2 ][ 4 ] );
 	/* recording thread, once per recorded hud point */
 	scope_t take_scope( );
 	/* unload thread under n_fx::g_lock */

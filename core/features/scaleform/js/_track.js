@@ -162,6 +162,32 @@ var SfRead = function (p, k) {
 	}
 };
 
+/* inline values the game writes itself at any time ( SetVisible, hud / teammate colour, sizes ) */
+var SfGameKeys = ['visibility', 'width', 'height', 'x', 'y', 'washColor', 'backgroundColor', 'color'];
+
+/* differs from what was there after our last write = the game wrote since: that is the value to hand back */
+var SfGameWrote = function (p, k) {
+	if (!p.SfL || !(k in p.SfL))
+		return;
+	var now = SfRead(p, k);
+	if (now !== p.SfL[k])
+		p.SfK[k] = now;
+};
+
+var SfWriter = function (p, k) {
+	return Object.defineProperty({}, k, {
+		set: function (value) {
+			p.style[k] = value;
+			p.SfL = p.SfL || {};
+			p.SfL[k] = SfRead(p, k);
+			/* x + y are one property: writing one may reword the other */
+			var twin = k === 'x' ? 'y' : (k === 'y' ? 'x' : null);
+			if (twin && twin in p.SfL)
+				p.SfL[twin] = SfRead(p, twin);
+		}
+	});
+};
+
 /* style write on a stock panel: the inline value before our first write is kept ( c++ sets some inline, SetVisible ) */
 var SfR = function (p, k) {
 	if (!SfOn)
@@ -179,6 +205,10 @@ var SfR = function (p, k) {
 			var base = SfStyleBase(k);
 			if (base !== k && !(base in p.SfB))
 				p.SfB[base] = SfRead(p, base);
+		}
+		if (SfGameKeys.indexOf(k) !== -1) {
+			SfGameWrote(p, k);
+			return SfWriter(p, k);
 		}
 	}
 	return p.style;
@@ -208,6 +238,12 @@ var SfRemoveClass = function (p, c) {
 		return;
 	SfClassNote(p, c);
 	p.RemoveClass(c);
+};
+
+/* momentary class ( TriggerClass ): not kept, putting it back would play its animation on off */
+var SfDropClass = function (p, c) {
+	if (SfOn)
+		p.RemoveClass(c);
 };
 
 var SfHasClass = function (p, c, on) {
@@ -287,6 +323,26 @@ var SfP = function (p, key) {
 	return p;
 };
 
+/* stock labels bound to dialog variables ( hudweaponselection / hudwinpanel layout ): text reads back resolved, writing that
+   back would freeze the label on it */
+var SfBound = {
+	'weapon-row-number': '{s:WeaponRow--binding}',
+	'weapon-selection-item-name-text-owned': '#Panorama_WeaponSelection_OwnedName',
+	'WinPanel__Result__Title': '{s:winpanel-title}',
+};
+
+var SfRebind = function (p) {
+	for (var name in SfBound)
+		if (p.BHasClass(name)) {
+			if (SfBound[name].charAt(0) === '#')
+				p.SetLocString(SfBound[name]);
+			else
+				p.SetAlreadyLocalizedText(SfBound[name], true);
+			return true;
+		}
+	return false;
+};
+
 /* null on a style ALIAS throws ( csgo 10-04 ): clear through the base property */
 var SfStyleBase = function (k) {
 	if (/^[xyz]$/.test(k)) return 'position';
@@ -352,6 +408,8 @@ var SfOff = function () {
 	for (var s of SfStyled) {
 		if (!SfLive(s) || !s.SfK)
 			continue;
+		for (var game of SfGameKeys)
+			SfGameWrote(s, game);
 		var cleared = {};
 		for (var k in s.SfK) {
 			var base = SfStyleBase(k);
@@ -377,7 +435,8 @@ var SfOff = function () {
 	for (var i of SfImaged)
 		if (SfLive(i) && i.SfImg)
 			SfTry(function () {
-				i.SetImage(i.SfImg);
+				/* compiled layouts keep the path without its scheme */
+				i.SetImage(i.SfImg.replace(/^panorama\//, 's2r://panorama/'));
 			});
 
 	for (var t of SfPropped) {
@@ -385,7 +444,8 @@ var SfOff = function () {
 			continue;
 		for (var prop in t.SfProps)
 			SfTry(function () {
-				t[prop] = t.SfProps[prop];
+				if (prop !== 'text' || !SfRebind(t))
+					t[prop] = t.SfProps[prop];
 			});
 	}
 

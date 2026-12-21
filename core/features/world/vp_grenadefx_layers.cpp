@@ -3,6 +3,7 @@
 #include "../features.h"
 #include "../screen/fx.h"
 #include "../screen/draw_hook.h"
+#include "../screen/scene_cover.h"
 #include "../../utils/utils.h"
 #include "../../../ext/minhook/minhook.h"
 
@@ -41,7 +42,7 @@ namespace
 	struct render_cb_t {
 		const void* const* m_vtable;
 	};
-	enum e_cb : int { cb_smoke_open, cb_smoke_close, cb_flash_open, cb_flash_close, cb_count };
+	enum e_cb : int { cb_smoke_open, cb_smoke_close, cb_flash_open, cb_flash_close, cb_cover_inside, cb_cover_white, cb_count };
 	struct cb_page_t {
 		const void* m_vtables[ cb_count ];
 		render_cb_t m_objects[ cb_count ];
@@ -58,7 +59,7 @@ namespace
 	std::uintptr_t g_ctx_offset    = 0x20;
 	std::uintptr_t g_layer_name    = 0x4B8;
 
-	std::atomic< bool > g_installed{ false }, g_layout_ok{ false }, g_want_smoke{ false }, g_want_flash{ false }, g_disabled{ false };
+	std::atomic< bool > g_installed{ false }, g_layout_ok{ false }, g_want_smoke{ false }, g_want_flash{ false }, g_want_cover{ false }, g_disabled{ false };
 	std::atomic< std::uintptr_t > g_seen_view{ 0 };
 	std::atomic< unsigned > g_presents{ 0 }, g_deferred{ 0 };
 	unsigned g_validate_failures = 0;
@@ -82,8 +83,13 @@ namespace
 	{
 		g_in_flight.fetch_add( 1 );
 		if ( !g_disabled.load( ) ) {
-			if constexpr ( k == cb_smoke_open || k == cb_smoke_close )
+			if constexpr ( k == cb_smoke_open || k == cb_smoke_close ) {
 				n_vp_grenadefx::smoke_alpha::on_layer( k == cb_smoke_open );
+				n_scene_cover::on_layer( k == cb_smoke_open && g_want_cover.load( ) ? n_scene_cover::e_layer::smoke : n_scene_cover::e_layer::none );
+			} else if constexpr ( k == cb_cover_inside )
+				n_scene_cover::on_layer( n_scene_cover::e_layer::inside_smoke );
+			else if constexpr ( k == cb_cover_white )
+				n_scene_cover::on_layer( n_scene_cover::e_layer::white );
 			else
 				n_vp_grenadefx::flash_color::on_layer( k == cb_flash_open );
 		}
@@ -101,6 +107,8 @@ namespace
 		g_page->m_vtables[ cb_smoke_close ] = reinterpret_cast< const void* >( &cb_exec< cb_smoke_close > );
 		g_page->m_vtables[ cb_flash_open ]  = reinterpret_cast< const void* >( &cb_exec< cb_flash_open > );
 		g_page->m_vtables[ cb_flash_close ] = reinterpret_cast< const void* >( &cb_exec< cb_flash_close > );
+		g_page->m_vtables[ cb_cover_inside ] = reinterpret_cast< const void* >( &cb_exec< cb_cover_inside > );
+		g_page->m_vtables[ cb_cover_white ]  = reinterpret_cast< const void* >( &cb_exec< cb_cover_white > );
 		for ( int i = 0; i < cb_count; ++i )
 			g_page->m_objects[ i ].m_vtable = &g_page->m_vtables[ i ];
 		return true;
@@ -154,7 +162,8 @@ namespace
 	{
 		const bool smoke = g_want_smoke.load( std::memory_order_relaxed );
 		const bool flash = g_want_flash.load( std::memory_order_relaxed );
-		if ( !g_installed.load( std::memory_order_relaxed ) || ( !smoke && !flash ) || g_disabled.load( std::memory_order_relaxed ) || !batch || !view || !layer )
+		const bool cover = g_want_cover.load( std::memory_order_relaxed );
+		if ( !g_installed.load( std::memory_order_relaxed ) || ( !smoke && !flash && !cover ) || g_disabled.load( std::memory_order_relaxed ) || !batch || !view || !layer )
 			return;
 		using name_fn          = const char*( __fastcall* )( std::uintptr_t );
 		const auto view_vt     = *reinterpret_cast< name_fn* const* >( view );
@@ -181,8 +190,15 @@ namespace
 			return;
 		}
 		const auto queue = reinterpret_cast< queue_fn >( g_queue );
-		if ( smoke && main && n_vp_grenadefx::smoke_alpha::is_final_layer( layer_name ) == opens )
+		if ( ( smoke || cover ) && main && n_vp_grenadefx::smoke_alpha::is_final_layer( layer_name ) == opens )
 			queue( ctx, cb( opens ? cb_smoke_open : cb_smoke_close ) );
+		/* main view only: white drawn after the hud lies over our passes by itself */
+		if ( cover && main && opens ) {
+			if ( n_scene_cover::is_inside_layer( layer_name ) )
+				queue( ctx, cb( cb_cover_inside ) );
+			else if ( n_vp_grenadefx::flash_color::is_overlay_layer( layer_name ) )
+				queue( ctx, cb( cb_cover_white ) );
+		}
 		if ( flash_layer ) {
 			if ( opens ) {
 				n_vp_grenadefx::flash_color::note_layer_view( main );
@@ -274,7 +290,7 @@ namespace
 	{
 		std::uint8_t* const begin = Utils::Memory::SignatureScan( "scenesystem.dll", k_begin_pattern );
 		if ( !begin ) {
-			MESSAGE_ERROR( "[vp_grenadefx] CRenderBatchList::Begin pattern missing, smoke transparency + flash color off" );
+			MESSAGE_ERROR( "[vp_grenadefx] CRenderBatchList::Begin pattern missing, smoke transparency + flash color + depth fx cover off" );
 			return false;
 		}
 		constexpr std::uint8_t k_name_site[]{ 0x49, 0x8B, 0x07, 0x49, 0x8B, 0xCF, 0xFF, 0x10, 0x48, 0x8D, 0x8F };
@@ -284,7 +300,7 @@ namespace
 		const std::uint8_t ctx_offset = begin[ 0x161 ];
 		if ( std::memcmp( begin + 0x12F, k_name_site, sizeof( k_name_site ) ) != 0 || std::memcmp( begin + 0x15B, k_ctx_site, sizeof( k_ctx_site ) ) != 0 ||
 		     name_offset < 0x100 || name_offset > 0x2000 || ctx_offset < 0x8 || ctx_offset > 0x80 ) {
-			MESSAGE_ERROR( "[vp_grenadefx] CRenderBatchList::Begin layout changed ( name %#x ctx %#x ), smoke transparency + flash color off", name_offset, ctx_offset );
+			MESSAGE_ERROR( "[vp_grenadefx] CRenderBatchList::Begin layout changed ( name %#x ctx %#x ), smoke transparency + flash color + depth fx cover off", name_offset, ctx_offset );
 			return false;
 		}
 		g_layer_name = static_cast< std::uintptr_t >( name_offset );
@@ -294,13 +310,13 @@ namespace
 		g_sw_vtable = n_vp_grenadefx::rtti_vtable( "rendersystemdx11.dll", "CRenderContextDx11_SoftwareCommandLists" );
 		const std::uintptr_t slot = g_sw_vtable ? reinterpret_cast< const std::uintptr_t* >( g_sw_vtable )[ k_queue_slot ] : 0;
 		if ( !g_queue || !slot || slot != g_queue ) {
-			MESSAGE_ERROR( "[vp_grenadefx] queue callback %p software ctx vtable %p slot 142 %p mismatch, smoke transparency + flash color off",
+			MESSAGE_ERROR( "[vp_grenadefx] queue callback %p software ctx vtable %p slot 142 %p mismatch, smoke transparency + flash color + depth fx cover off",
 			               reinterpret_cast< void* >( g_queue ), reinterpret_cast< void* >( g_sw_vtable ), reinterpret_cast< void* >( slot ) );
 			return false;
 		}
 
 		if ( !alloc_page( ) ) {
-			MESSAGE_ERROR( "[vp_grenadefx] callback page alloc failed, smoke transparency + flash color off" );
+			MESSAGE_ERROR( "[vp_grenadefx] callback page alloc failed, smoke transparency + flash color + depth fx cover off" );
 			return false;
 		}
 		if ( !HooksManager::CreateHook( "vp_grenadefx CRenderBatchList::Begin", "scenesystem.dll", k_begin_pattern, false, &o_begin, reinterpret_cast< void* >( &hk_begin ) ) )
@@ -313,12 +329,19 @@ namespace
 
 	/* ---- own draw hooks ---- */
 
+	template< class F >
+	n_draw_hook::redraw_t redraw_of( const F& draw )
+	{
+		return { []( const void* self ) { ( *static_cast< const F* >( self ) )( ); }, &draw };
+	}
+
 	void STDMETHODCALLTYPE hk_draw( ID3D11DeviceContext* context, const UINT count, const UINT start )
 	{
 		g_in_flight.fetch_add( 1 );
 		n_vp_grenadefx::before_draw( context );
-		o_draw( context, count, start );
-		n_vp_grenadefx::after_draw( context );
+		const auto draw = [ & ] { o_draw( context, count, start ); };
+		draw( );
+		n_vp_grenadefx::after_draw( context, redraw_of( draw ) );
 		g_in_flight.fetch_sub( 1 );
 	}
 
@@ -326,8 +349,9 @@ namespace
 	{
 		g_in_flight.fetch_add( 1 );
 		n_vp_grenadefx::before_draw( context );
-		o_draw_instanced( context, count, instances, start, first );
-		n_vp_grenadefx::after_draw( context );
+		const auto draw = [ & ] { o_draw_instanced( context, count, instances, start, first ); };
+		draw( );
+		n_vp_grenadefx::after_draw( context, redraw_of( draw ) );
 		g_in_flight.fetch_sub( 1 );
 	}
 
@@ -375,8 +399,11 @@ void n_vp_grenadefx::before_draw( ID3D11DeviceContext* context )
 	}
 }
 
-void n_vp_grenadefx::after_draw( ID3D11DeviceContext* context )
+void n_vp_grenadefx::after_draw( ID3D11DeviceContext* context, const n_draw_hook::redraw_t& redraw )
 {
+	/* first: needs the draw's own pipeline ( or the flash colour swap ) still bound */
+	if ( !g_stop.load( ) )
+		n_scene_cover::after_draw( context, redraw );
 	flash_color::after_draw( context );
 	smoke_alpha::after_draw( context );
 	g_in_flight.fetch_sub( 1 );
@@ -390,16 +417,18 @@ void n_vp_grenadefx::on_present( )
 
 	smoke_alpha::on_present( );
 	flash_color::on_present( );
+	n_scene_cover::on_present( );
+	const bool want_cover = n_scene_cover::wants( );
 	const bool want_smoke = smoke_alpha::wants( );
 	const bool want_flash = flash_color::wants( );
 
-	if ( ( want_smoke || want_flash ) && g_installed.load( ) ) {
+	if ( ( want_smoke || want_flash || want_cover ) && g_installed.load( ) ) {
 		n_draw_hook::install( );
 		install_draw( );
 	}
 
 	if ( !g_installed.load( std::memory_order_relaxed ) ) {
-		g_want_smoke = g_want_flash = false;
+		g_want_smoke = g_want_flash = g_want_cover = false;
 		return;
 	}
 	if ( !g_layout_ok.load( std::memory_order_relaxed ) ) {
@@ -408,7 +437,7 @@ void n_vp_grenadefx::on_present( )
 			if ( validate_layout( view ) )
 				g_layout_ok = true;
 			else if ( ++g_validate_failures == 600 )
-				MESSAGE_ERROR( "[vp_grenadefx] layer list layout never validated, smoke transparency + flash color off" );
+				MESSAGE_ERROR( "[vp_grenadefx] layer list layout never validated, smoke transparency + flash color + depth fx cover off" );
 		}
 	}
 	else if ( !g_deferred_logged && g_deferred.load( std::memory_order_relaxed ) ) {
@@ -421,12 +450,13 @@ void n_vp_grenadefx::on_present( )
 
 	g_want_smoke = want_smoke;
 	g_want_flash = want_flash;
+	g_want_cover = want_cover;
 }
 
 /* unload thread, n_fx::g_lock NOT held */
 void n_vp_grenadefx::render_shutdown( )
 {
-	g_want_smoke = g_want_flash = false;
+	g_want_smoke = g_want_flash = g_want_cover = false;
 	g_disabled = true;
 	/* recorded display lists keep our callback objects for 1-2 frames: wait 3 presents, up to 10 s ( minimized / loading stall present ) */
 	const unsigned start = g_presents.load( );

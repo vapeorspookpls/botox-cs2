@@ -1,4 +1,5 @@
 #include "edge_policy.h"
+#include "../../prediction/exact_start.h"
 #include "../head_surf/head_policy.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ namespace
 
 	constexpr int AHEAD_TRIES = 48;          // approaches of the next command that are traced
 	constexpr int AHEAD_ENOUGH = 2;          // of them that have to give the edge
+	constexpr int AHEAD_SAFE = 6;            // ... and looked at for one that does not hang on the server's z rest
 	constexpr int AHEAD_PLACES = 14;         // other places to hold at
 	constexpr double THIN = 0.2;             // ... hardly any
 	constexpr double DEAD = 6.0;             // what a place costs none of them does from
@@ -552,6 +554,7 @@ namespace
 		bool Crosses = false;
 		int Rails = 0;
 		int Tried = 0;
+		bool Safe = false; // one of them gives it whatever the server's z rest is (in.RestAt)
 	};
 
 	Ahead LookAhead(const Input& in, const Rail& rail, const Plan& plan, const Flight& next, const Outcome& outcome, int tries, int enough, void* pContext)
@@ -601,7 +604,7 @@ namespace
 
 		out.Crosses = true;
 		const double phase = (in.Seed + 1) * 0.7548776662;
-		for (int i = 0; i < tries * 2 && out.Tried < tries && out.Rails < enough; ++i)
+		for (int i = 0; i < tries * 2 && out.Tried < tries && (out.Rails < enough || (in.RestAt && !out.Safe && out.Rails < AHEAD_SAFE)); ++i)
 		{
 			const int which = count < 2 ? 0 : i % 2;
 			double lowest, highest;
@@ -621,7 +624,15 @@ namespace
 			const Vec moved{ origin.x - then.Origin.x, origin.y - then.Origin.y, origin.z - then.Origin.z };
 			const double gap = GapOf(in, origin);
 			if (std::fabs(Dot(moved, rail.Out)) <= SAME_ACROSS && velocity.z - in.HalfFall >= then.Velocity.z - 2.0 * in.HalfFall + 0.5 && gap >= 0.0003 && gap < WINDOW)
+			{
 				++out.Rails;
+				if (in.RestAt && !out.Safe)
+				{
+					Vec low, high;
+					out.Safe = RunMove(in, then.Origin, Moving(then, move), outcome.Remainder + in.RestLow, low, velocity, pContext) && !std::memcmp(&low, &origin, sizeof(Vec)) &&
+						RunMove(in, then.Origin, Moving(then, move), outcome.Remainder + in.RestHigh, high, velocity, pContext) && !std::memcmp(&high, &origin, sizeof(Vec));
+				}
+			}
 		}
 
 		return out;
@@ -759,6 +770,37 @@ namespace
 				mask |= 1 << k;
 		}
 		return mask;
+	}
+
+	// Online after a split the server's z rest (never sent) is only known to a range. z is rounded with it several times a command: a
+	// place where that range straddles a rounding is a coin toss, and one lost catch ends the climb (lab 12-21: 82 -> 240 commands)
+	constexpr double REST_OPEN = 3.0;
+	// the next command's first z rounding comes out the same for every rest the server can have
+	bool RestSettled(const Input& in, const Outcome& end)
+	{
+		// the game puts the speed on the net's grid first
+		const double rise = (exact_start::NetVelocity(end.Velocity.z) - in.HalfFall) * TICK + end.Remainder;
+		return std::nearbyint((rise + in.RestLow) * 64.0) == std::nearbyint((rise + in.RestHigh) * 64.0);
+	}
+
+	// ... and this command's end does
+	bool RestSafe(const Input& in, const Move& move, const Outcome& end, void* pContext)
+	{
+		for (const double off : { in.RestLow, in.RestHigh })
+		{
+			Outcome other;
+			if (off == 0.0 || !in.RestAt(pContext, move, Outcome{ in.Origin, in.Velocity, in.Remainder + off }, other))
+				continue;
+			if (std::memcmp(&other.Origin, &end.Origin, sizeof(Vec)) || std::memcmp(&other.Velocity, &end.Velocity, sizeof(Vec)) ||
+				std::fabs(other.Remainder - end.Remainder - off) > 0.001)
+				return false;
+		}
+		return RestSettled(in, end);
+	}
+
+	bool RestOpen(const Input& in, const Move& move, const Outcome& end, const Ahead& ahead, void* pContext)
+	{
+		return in.RestAt && ((ahead.Crosses && ahead.Rails > 0 && !ahead.Safe) || !RestSafe(in, move, end, pContext));
 	}
 
 	// ---- dead still (surf glue) ----
@@ -926,6 +968,8 @@ namespace
 			const Ahead ahead = LookAhead(in, rail, plan, next, outcome, AHEAD_TRIES, AHEAD_ENOUGH, pContext);
 			if (ahead.Crosses && ahead.Rails == 0)
 				value -= DEAD;
+			if (RestOpen(in, move, outcome, ahead, pContext))
+				value -= REST_OPEN;
 
 			const bool goodProgress=preserves(outcome);
 			if (!haveHold || (goodProgress!=holdProgress?goodProgress:value>holdValue))
@@ -961,6 +1005,8 @@ namespace
 				const Ahead ahead = LookAhead(in, rail, plan, next, outcome, AHEAD_TRIES, AHEAD_ENOUGH, pContext);
 				if (ahead.Crosses && ahead.Rails == 0)
 					value -= DEAD;
+				if (RestOpen(in, move, outcome, ahead, pContext))
+					value -= REST_OPEN;
 
 				const bool goodProgress=preserves(outcome);
 				if (goodProgress!=holdProgress?goodProgress:value>holdValue)
@@ -1078,10 +1124,11 @@ namespace
 					value -= THIN;
 
 				// catch against catch only: against a hold the catch keeps its value
-				const int fragile = in.EvaluateAt ? FragileMask(in, rail, move, pContext) : -1;
+				const bool open = RestOpen(in, move, outcome, ahead, pContext);
+				const int fragile = open ? 1 : in.EvaluateAt ? FragileMask(in, rail, move, pContext) : -1;
 				out.Fragile += fragile > 0;
 				out.Robust += fragile == 0;
-				const double score = value - (fragile > 0 ? FRAGILE : 0.0) - FloorCost(in, gap);
+				const double score = value - (open ? REST_OPEN : fragile > 0 ? FRAGILE : 0.0) - FloorCost(in, gap);
 
 				const bool goodProgress=preserves(outcome);
 				// braking: a full stop the next command cannot leave (live 12-15: 104 -> 0 u/s, 0 of 48 ahead, off) never beats a catch it can
@@ -1379,6 +1426,7 @@ namespace
 			return 0;
 		next.Trace = nullptr;
 		next.EvaluateAt = nullptr;
+		next.RestAt = nullptr;
 		next.NextAt = nullptr;
 		next.MaxTries = NEXT_TRIES;
 		next.Seed = in.Seed + 1;

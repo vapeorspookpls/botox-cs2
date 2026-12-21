@@ -20,6 +20,7 @@
 #include "jump_stamina_core.h"
 #include "../movement/shared/move_vars.h"
 #include "../movement/texturebug/knobs.h"
+#include "../practice/practice.h"
 #include "../view/view.h"
 
 namespace MovementInternal
@@ -33,7 +34,7 @@ namespace MovementInternal
 	extern bool LegSurfActive, LegSurfLastHead;
 	extern std::uint32_t LegSurfHitCommand, ClassicHeldCommand;
 	extern int LegSurfHitType;
-	extern std::uint32_t BhopPressCommand, EdgeBugSoundCommand, EdgeSkipSoundCommand;
+	extern std::uint32_t BhopPressCommand, JumpBugCommand, EdgeBugSoundCommand, EdgeSkipSoundCommand;
 }
 
 namespace
@@ -606,6 +607,7 @@ namespace
 				d.m_units_trick_tick = tick;
 				d.m_chain++;
 				d.m_fired_eb++;
+				n_practice::points_on_trick( e_points_trick::edge_bug );
 				d.m_eb_at = now;
 				if ( mvfx_due( 0 ) )
 					MESSAGE_INFO( "[mvfx] eb chain=%d vz_prev=%.2f sound=%d stack=%d tick=%d", d.m_chain, d.m_prev_vz,
@@ -627,6 +629,12 @@ namespace
 		const auto fresh = [ ]( const bool on, int& off ) {
 			const bool f = on && off >= 8;
 			off          = on ? 0 : off < INT_MAX ? off + 1 : off;
+			return f;
+		};
+		const auto fresh_points = [ & ]( const bool on, int& off, const e_points_trick trick, const e_points_trick ride ) {
+			const bool f = fresh( on, off );
+			if ( on )
+				n_practice::points_on_trick( f ? trick : ride );
 			return f;
 		};
 
@@ -658,7 +666,7 @@ namespace
 		const bool tb_like = ( tb_face && !ls_ps ) || ( pinned && ls_tb ) || tb_ride;
 
 		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || tb_ride;
-		if ( fresh( tb_phys, d.m_tb_off ) ) {
+		if ( fresh_points( tb_phys, d.m_tb_off, e_points_trick::texture_bug, e_points_trick::texture_bug_ride ) ) {
 			d.m_fired_tb++;
 			print_detection( detect_tb, "texturebugged", pick_prefix( ) );
 			if ( mvfx_due( 1 ) )
@@ -678,7 +686,7 @@ namespace
 
 		const bool ls_as   = ( ls_hit && MovementInternal::LegSurfHitType == 5 ) || ( SurfGlueVars::Held( ) && cmd_recent( tick, SurfGlueVars::HeadRideCommand, 2 ) );
 		const bool as_phys = ( ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as ) && !cs_phys;
-		if ( fresh( as_phys, d.m_as_off ) ) {
+		if ( fresh_points( as_phys, d.m_as_off, e_points_trick::surf_glue, e_points_trick::surf_glue_ride ) ) {
 			d.m_fired_as++;
 			print_detection( detect_sg, "surfglued", pick_prefix( ) );
 			if ( mvfx_due( 2 ) )
@@ -688,7 +696,7 @@ namespace
 		const bool ps_phys = ( ( pinned && prev_pinned && speed > 0.f ) || ps_ride ) && !as_phys && !tb_like;
 		if ( ps_phys )
 			d.m_units_trick_tick = tick;
-		if ( fresh( ps_phys, d.m_ps_off ) ) {
+		if ( fresh_points( ps_phys, d.m_ps_off, e_points_trick::pixel_surf, e_points_trick::pixel_surf_ride ) ) {
 			d.m_fired_ps++;
 			print_detection( detect_ps, "pixelsurfed", pick_prefix( ) );
 			n_view::healthshot( 2 );
@@ -696,10 +704,18 @@ namespace
 				MESSAGE_INFO( "[mvfx] ps xy=%.1f vz=%.4f sound=%d tick=%d", speed, vz, GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ), tick );
 		}
 
-		if ( prev_ok && d.m_prev_vz < 0.f && air && vz > 250.f )
+		/* a cs2 bhop lands + jumps inside one tick, same vz as a jumpbug: the cmd that wrote it decides */
+		if ( prev_ok && d.m_prev_vz < 0.f && air && vz > 250.f && MovementInternal::JumpBugCommand == d.m_prev_cmd ) {
 			d.m_fired_jb++;
-		if ( prev_ok && d.m_prev_vz < -15.f && move == MOVETYPE_LADDER )
+			n_practice::points_on_trick( e_points_trick::jump_bug );
+		}
+		if ( prev_ok && d.m_prev_vz < -15.f && move == MOVETYPE_LADDER ) {
 			d.m_fired_fr++;
+			n_practice::points_on_trick( e_points_trick::fireman );
+		}
+		/* rising catch of a surf / corner hang zeroes vz too, not a head bounce */
+		if ( prev_ok && d.m_prev_vz > g * 2.f + 1.f && air && pinned_vz( vz, 1.f ) && !as_phys && !cs_phys && tick - d.m_surf_tick > 2 )
+			n_practice::points_on_trick( e_points_trick::head_ceiling );
 
 		d.m_ps_now     = ps_phys;
 		d.m_tb_now     = tb_like;

@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 
-/* Mori world: model wetness, model frosting, map wireframe, surface snow */
+/* Mori world: model wetness, model frosting, map wireframe */
 namespace n_vp_surface
 {
 	/* f_world::setup: UpdateShaderParam + frost update detours */
@@ -19,7 +19,7 @@ namespace n_vp_surface
 	void on_shader_param( std::uint32_t hash, float* value );
 
 	/* scenesystem DrawArray hooks, render workers. submit( list, count ) = the hook's own original draw.
-	   draws the list ( snow materials swapped in, put back after ), then the wire-eligible runs again with the wire material */
+	   draws the list, then the wire-eligible runs again with the wire material */
 	using submit_t = std::function< void( void* list, int count ) >;
 	bool active( );
 	void draw( void* list, int count, const submit_t& submit );

@@ -131,7 +131,7 @@ namespace
 		}
 	}
 
-	/* cs2 ragdoll = the dead C_CSPlayerPawn's own body ( materials.cpp ragdoll gravity writes its m_vRagdollDamageForce ); the client never
+	/* cs2 ragdoll = the dead C_CSPlayerPawn's own body ( materials.cpp ragdoll gravity hooks its builder ); the client never
 	   reads cl_disable_ragdolls. dead pawns go alpha 0, back to 255 on respawn / off. runs after local_alpha so a dead local body stays hidden */
 	std::vector< std::uint32_t > g_hidden_pawns{ };
 

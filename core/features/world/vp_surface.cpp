@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-/* Mori world_port.cpp ( frosting hook ), donor Features_World_World.cpp.inc ( Wetness_t ), donor map_surface_effects.inc ( snow + wireframe ).
+/* Mori world_port.cpp ( frosting hook ), donor Features_World_World.cpp.inc ( Wetness_t ), donor map_surface_effects.inc ( wireframe ).
    client.dll / scenesystem.dll build 0x6B04B843 = the build Mori's notes were taken on */
 namespace
 {
@@ -23,7 +23,7 @@ namespace
 	using draw_primitive_t = n_materials::draw_primitive_t;
 
 	struct cfg_t {
-		std::atomic< bool > m_in_game{ false }, m_wet{ false }, m_frost{ false }, m_frost_indoors{ false }, m_snow{ false }, m_wire{ false };
+		std::atomic< bool > m_in_game{ false }, m_wet{ false }, m_frost{ false }, m_frost_indoors{ false }, m_wire{ false };
 		std::atomic< float > m_wet_coverage{ 4.f }, m_wet_speed{ 1.f }, m_frost_amount{ 1.f };
 		std::atomic< std::uint32_t > m_wire_rgba{ 0 };
 	};
@@ -71,44 +71,7 @@ namespace
 			forced = 2;
 	}
 
-	/* ---- surface snow + map wireframe ---- */
-
-	void* create_interface( const char* module, const char* name )
-	{
-		const HMODULE handle = GetModuleHandleA( module );
-		using fn_t           = void* ( * )( const char*, int* );
-		const auto fn        = handle ? reinterpret_cast< fn_t >( GetProcAddress( handle, "CreateInterface" ) ) : nullptr;
-		return fn ? fn( name, nullptr ) : nullptr;
-	}
-
-	void* resource_system( )
-	{
-		static void* const system = create_interface( "resourcesystem.dll", "ResourceSystem013" );
-		return system;
-	}
-
-	/* CResourceSystem vtable[22] ( resourcesystem 0x18001aa80, reads request +0x18 name ) creates a manifest that keeps its resources
-	   resident; [25] ( 0x18001ac10 ) releases it. layout = Mori SkyboxManifestRequest */
-	struct manifest_request_t {
-		int m_count                     = 1;
-		const char* const* m_resources  = nullptr;
-		bool m_blocking                 = true;
-		bool m_retain                   = true;
-		const char* m_name              = "botox surface";
-		std::int8_t m_priority          = -1;
-		void* m_extra                   = nullptr;
-		void* m_extra_data              = nullptr;
-	};
-	static_assert( sizeof( manifest_request_t ) == 0x38 && offsetof( manifest_request_t, m_name ) == 0x18 && offsetof( manifest_request_t, m_extra ) == 0x28 );
-
-	void* seh_manifest( void* system, const manifest_request_t* request )
-	{
-		__try {
-			return reinterpret_cast< void*( __fastcall* )( void*, const manifest_request_t* ) >( ( *static_cast< void*** >( system ) )[ 22 ] )( system, request );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			return nullptr;
-		}
-	}
+	/* ---- map wireframe ---- */
 
 	/* CMaterial2 vtable[4] ( materialsystem2 0x18000a100: byte +0xb & 1 ) = IsLoaded. -1 = fault */
 	int seh_loaded( void* material )
@@ -122,17 +85,14 @@ namespace
 
 	struct surface_material_t {
 		void** m_handle  = nullptr;
-		void* m_manifest = nullptr;
 		void* m_material = nullptr;
-		std::string m_name, m_source;
-		std::vector< std::string > m_resources;
+		std::string m_name;
 		ULONGLONG m_created = 0;
-		bool m_failed = false, m_unsupported = false, m_opaque_world = false, m_attempted = false;
+		bool m_failed       = false;
 	};
 
 	struct snapshot_t {
 		std::string m_map;
-		std::map< std::string, void*, std::less<> > m_snow;
 		std::set< std::string, std::less<> > m_opaque_world;
 		void* m_wireframe = nullptr;
 	};
@@ -145,9 +105,10 @@ namespace
 	/* game thread vs unload thread ( n_vp_surface::shutdown ): worker must die before FreeLibrary, never in a static dtor */
 	std::mutex g_prep_mutex;
 	bool g_prep_closed = false;
-	std::map< std::string, surface_material_t, std::less<> > g_materials;
+	/* map|material -> opaque world surface */
+	std::map< std::string, bool, std::less<> > g_opaque;
 	surface_material_t g_wire{ };
-	bool g_wire_attempted = false, g_native_failed = false, g_logged_snow = false, g_logged_wire = false;
+	bool g_wire_attempted = false, g_native_failed = false, g_logged_wire = false;
 	std::string g_map;
 
 	struct request_t {
@@ -170,28 +131,6 @@ namespace
 		return std::filesystem::path( path ).parent_path( ).parent_path( ).parent_path( );
 	}
 
-	/* native work only here, on the game thread: manifest ( blocking load ) then the material factory */
-	bool create_surface_material( const char* source, surface_material_t* entry )
-	{
-		void* const system = resource_system( );
-		if ( !system )
-			return false;
-		if ( !entry->m_resources.empty( ) ) {
-			std::vector< const char* > paths;
-			for ( const auto& path : entry->m_resources )
-				paths.push_back( path.c_str( ) );
-			manifest_request_t request{ };
-			request.m_count     = static_cast< int >( paths.size( ) );
-			request.m_resources = paths.data( );
-			request.m_name      = entry->m_name.c_str( );
-			entry->m_manifest   = seh_manifest( system, &request );
-			if ( !entry->m_manifest )
-				return false;
-		}
-		entry->m_handle = n_materials::create_material( entry->m_name.c_str( ), source );
-		return entry->m_handle != nullptr;
-	}
-
 	/* null / error / fallback resources leave the original draw untouched */
 	bool refresh_surface_material( surface_material_t* entry )
 	{
@@ -207,7 +146,7 @@ namespace
 		return true;
 	}
 
-	enum class owner_t { world, prop, excluded };
+	enum class owner_t { map, excluded };
 
 	bool seh_owner_handle( void* object, std::uint32_t& handle )
 	{
@@ -238,37 +177,29 @@ namespace
 	owner_t surface_owner( const draw_primitive_t& primitive )
 	{
 		if ( !primitive.m_scene_object )
-			return owner_t::world;
+			return owner_t::map;
 		std::uint32_t handle = 0;
 		if ( !seh_owner_handle( primitive.m_scene_object, handle ) )
 			return owner_t::excluded;
 		/* zero and the invalid handle are the two ownerless encodings */
 		if ( !handle || handle == 0xFFFFFFFFu )
-			return owner_t::world;
+			return owner_t::map;
 		C_BaseEntity* const entity = seh_owner_entity( handle );
 		const char* name           = entity ? n_materials::class_name( entity ) : nullptr;
 		if ( !name || strnlen( name, 96 ) >= 95 )
 			return owner_t::excluded;
 		constexpr std::string_view props[]{ "C_PhysicsProp", "C_PhysicsPropMultiplayer", "C_DynamicProp", "C_BasePropDoor", "C_PropDoorRotating", "C_BreakableProp" };
-		return std::find( std::begin( props ), std::end( props ), std::string_view( name ) ) != std::end( props ) ? owner_t::prop : owner_t::excluded;
+		return std::find( std::begin( props ), std::end( props ), std::string_view( name ) ) != std::end( props ) ? owner_t::map : owner_t::excluded;
 	}
 
-	std::string surface_name( const draw_primitive_t& primitive, bool& snow, bool& wire )
+	/* empty = keeps its plain draw only */
+	std::string surface_name( const draw_primitive_t& primitive )
 	{
-		snow = wire = false;
 		const char* raw = primitive.m_material ? n_materials::material_name( primitive.m_material ) : nullptr;
-		if ( !raw )
+		if ( !raw || surface_owner( primitive ) == owner_t::excluded )
 			return { };
-		auto normalized   = src::normalize( std::string_view( raw, strnlen( raw, 1025 ) ) );
-		const auto owner  = surface_owner( primitive );
-		if ( owner == owner_t::excluded )
-			return { };
-		snow = owner == owner_t::world && src::eligible_material( normalized, false );
-		wire = snow || src::eligible_prop_material( normalized );
-		/* an owned map prop can use a map / world material as well as a prop material */
-		if ( owner == owner_t::prop )
-			wire |= src::eligible_material( normalized, false );
-		return snow || wire ? normalized : std::string{ };
+		auto normalized = src::normalize( std::string_view( raw, strnlen( raw, 1025 ) ) );
+		return src::eligible_material( normalized, false ) || src::eligible_prop_material( normalized ) ? normalized : std::string{ };
 	}
 
 	void request_surface( const std::string& map, const std::string& name )
@@ -307,7 +238,6 @@ namespace
 			if ( rgba )
 				std::memcpy( primitive.m_rgba, rgba, 4 );
 		}
-		std::size_t size( ) const { return m_saved.size( ); }
 		~primitive_restore_t( )
 		{
 			for ( auto& s : m_saved ) {
@@ -318,30 +248,23 @@ namespace
 		}
 	};
 
-	std::string snow_material_name( const std::string& key )
-	{
-		char name[ 96 ];
-		std::snprintf( name, sizeof( name ), "materials/botox/vp_surface_snow_%016llx.vmat", static_cast< unsigned long long >( std::hash< std::string >{ }( key ) ) );
-		return name;
-	}
-
 	/* donor map_surface_frame: game thread, bounded native work per frame */
-	void surface_frame( const bool snow, const bool wireframe, const std::string_view map_name )
+	void surface_frame( const bool wireframe, const std::string_view map_name )
 	{
 		const auto map  = src::normalize( map_name );
 		auto published  = std::make_shared< snapshot_t >( );
 		published->m_map = map;
-		if ( ( !snow && !wireframe ) || map.empty( ) ) {
+		if ( !wireframe || map.empty( ) ) {
 			g_snapshot.store( std::move( published ) );
-			g_status.store( std::make_shared< const std::string >( map.empty( ) && ( snow || wireframe ) ? "Surface effects: waiting for map" : "Surface effects off" ) );
+			g_status.store( std::make_shared< const std::string >( wireframe ? "Surface effects: waiting for map" : "Surface effects off" ) );
 			return;
 		}
-		if ( !resource_system( ) || g_native_failed ) {
+		if ( g_native_failed ) {
 			g_snapshot.store( std::move( published ) );
 			g_status.store( std::make_shared< const std::string >( "Native surface materials unavailable" ) );
 			return;
 		}
-		if ( wireframe && !g_wire_attempted ) {
+		if ( !g_wire_attempted ) {
 			g_wire_attempted = true;
 			g_wire.m_name    = "materials/botox/vp_surface_wire.vmat";
 			/* F_WIREFRAME / CsgoForward come from the installed tools_wireframe shader; depth test stays on */
@@ -357,12 +280,13 @@ namespace
 }
 )kv";
 			g_wire.m_created = GetTickCount64( );
-			if ( !create_surface_material( source, &g_wire ) ) {
+			g_wire.m_handle  = n_materials::create_material( g_wire.m_name.c_str( ), source );
+			if ( !g_wire.m_handle ) {
 				g_wire.m_failed = true;
 				MESSAGE_ERROR( "[vp_surface] wireframe material create failed" );
 			}
 		}
-		if ( wireframe && !g_wire.m_failed ) {
+		if ( !g_wire.m_failed ) {
 			if ( !refresh_surface_material( &g_wire ) )
 				g_native_failed = true;
 			if ( g_wire.m_material ) {
@@ -395,75 +319,16 @@ namespace
 				g_preparation->request( request.m_key, request.m_name, request.m_map );
 			ready = g_preparation->take_ready( 2 );
 		}
-		for ( auto& definition : ready ) {
-			auto [ it, fresh ] = g_materials.try_emplace( definition.key );
-			surface_material_t& entry = it->second;
-			/* requests reset per level, entries live until unload: a revisit never rebuilds a created material */
-			if ( !fresh && ( entry.m_attempted || entry.m_failed ) )
-				continue;
-			entry.m_opaque_world = definition.opaque_world;
-			if ( !definition.error.empty( ) ) {
-				entry.m_failed = entry.m_unsupported = true;
-				continue;
-			}
-			entry.m_name      = snow_material_name( definition.key );
-			entry.m_resources = std::move( definition.resources );
-			entry.m_source    = std::move( definition.source );
-		}
-		unsigned created = 0;
-		for ( auto& [ key, entry ] : g_materials ) {
-			if ( entry.m_opaque_world && key.starts_with( map + "|" ) )
+		for ( const auto& definition : ready )
+			g_opaque[ definition.key ] = definition.opaque_world;
+		for ( const auto& [ key, opaque ] : g_opaque )
+			if ( opaque && key.starts_with( map + "|" ) )
 				published->m_opaque_world.insert( key.substr( map.size( ) + 1 ) );
-			if ( entry.m_failed )
-				continue;
-			if ( snow && !entry.m_attempted && created < 2 ) {
-				++created;
-				entry.m_attempted = true;
-				entry.m_created   = GetTickCount64( );
-				if ( !create_surface_material( entry.m_source.c_str( ), &entry ) )
-					entry.m_failed = true;
-			}
-			if ( entry.m_attempted && !entry.m_material && !refresh_surface_material( &entry ) ) {
-				g_native_failed = true;
-				continue;
-			}
-			if ( snow && entry.m_material && key.starts_with( map + "|" ) ) {
-				published->m_snow.emplace( key.substr( map.size( ) + 1 ), entry.m_material );
-				if ( !g_logged_snow ) {
-					g_logged_snow = true;
-					MESSAGE_INFO( "[vp_surface] snow: first material ready %s ( for %s )", entry.m_name.c_str( ), key.c_str( ) );
-				}
-			} else if ( entry.m_attempted && !entry.m_material && GetTickCount64( ) - entry.m_created > 5000 )
-				entry.m_failed = true;
-		}
 
-		std::string status;
-		if ( snow ) {
-			std::size_t skipped = 0, failed = 0, pending = 0;
-			for ( const auto& [ key, entry ] : g_materials )
-				if ( key.starts_with( map + "|" ) ) {
-					skipped += entry.m_unsupported;
-					failed += entry.m_failed && !entry.m_unsupported;
-					pending += !entry.m_failed && !entry.m_material;
-				}
-			status = published->m_snow.empty( ) ? "Snow: preparing supported surfaces" : "Snow: " + std::to_string( published->m_snow.size( ) ) + " surface materials ready";
-			if ( published->m_snow.empty( ) && skipped && !pending )
-				status = "Snow: no supported surface materials loaded";
-			if ( published->m_snow.empty( ) && failed && !pending )
-				status = "Snow: native surface materials unavailable";
-			if ( skipped )
-				status += " (" + std::to_string( skipped ) + " skipped)";
-			if ( failed )
-				status += " (" + std::to_string( failed ) + " failed)";
-		}
-		if ( wireframe ) {
-			if ( !status.empty( ) )
-				status += " | ";
-			status += published->m_wireframe && !published->m_opaque_world.empty( )
-			              ? "Mesh wireframe ready (" + std::to_string( published->m_opaque_world.size( ) ) + " materials)"
-			              : g_wire.m_failed ? "Mesh wireframe unavailable"
-			                                : "Mesh wireframe preparing supported surfaces";
-		}
+		std::string status = published->m_wireframe && !published->m_opaque_world.empty( )
+		                         ? "Mesh wireframe ready (" + std::to_string( published->m_opaque_world.size( ) ) + " materials)"
+		                         : g_wire.m_failed ? "Mesh wireframe unavailable"
+		                                           : "Mesh wireframe preparing supported surfaces";
 		{
 			std::scoped_lock lock( g_requests_mutex );
 			if ( g_requested.size( ) >= src::material_limit )
@@ -585,7 +450,7 @@ namespace
 			seh_world_frost( world, true, on );
 	}
 
-	/* requests + worker reset; created materials stay resident ( botox create_material never releases, manifests kept with them ) */
+	/* requests + worker reset; the wire material stays resident ( botox create_material never releases ) */
 	void surface_reset( )
 	{
 		g_snapshot.store( std::make_shared< const snapshot_t >( ) );
@@ -610,7 +475,6 @@ namespace
 		g_cfg.m_frost        = GET_VARIABLE( g_variables.m_model_frosting, bool );
 		g_cfg.m_frost_indoors = GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool );
 		g_cfg.m_frost_amount = std::clamp( finite( GET_VARIABLE( g_variables.m_model_frosting_amount, float ), 1.f ), 0.f, 1.f );
-		g_cfg.m_snow         = GET_VARIABLE( g_variables.m_surface_snow, bool );
 		g_cfg.m_wire         = GET_VARIABLE( g_variables.m_world_wireframe, bool );
 		const c_color color  = GET_VARIABLE( g_variables.m_world_wireframe_color, c_color );
 		g_cfg.m_wire_rgba    = static_cast< std::uint32_t >( color[ 0 ] ) | static_cast< std::uint32_t >( color[ 1 ] ) << 8 |
@@ -624,8 +488,7 @@ void n_vp_surface::setup( )
 	const bool frost = HooksManager::CreateHook( "ModelFrostUpdate", "client.dll",
 	                                             "40 55 57 41 ? 41 57 48 8D 6C 24 ? 48 81 EC D8 00 00 00 ? 8B ? ? 8B ? 48 8B 52 10 48 8B F9 8B 42 30 0F BA E0 0B", false,
 	                                             &o_frost, reinterpret_cast< void* >( hk_frost ) );
-	MESSAGE_INFO( "[vp_surface] setup: wetness via [vp_world] UpdateShaderParam ( see its setup line ), frosting hook %d, identity offset 0x%x, resource system %p", frost ? 1 : 0, g_identity_offset,
-	              resource_system( ) );
+	MESSAGE_INFO( "[vp_surface] setup: wetness via [vp_world] UpdateShaderParam ( see its setup line ), frosting hook %d, identity offset 0x%x", frost ? 1 : 0, g_identity_offset );
 }
 
 void n_vp_surface::on_frame_stage( const int stage )
@@ -635,7 +498,7 @@ void n_vp_surface::on_frame_stage( const int stage )
 			return;
 		g_unloaded = true;
 		frost_world_release( );
-		g_cfg.m_wet = g_cfg.m_frost = g_cfg.m_snow = g_cfg.m_wire = false;
+		g_cfg.m_wet = g_cfg.m_frost = g_cfg.m_wire = false;
 		surface_reset( );
 		g_status.store( std::make_shared< const std::string >( "Surface effects off" ) );
 		return;
@@ -644,7 +507,7 @@ void n_vp_surface::on_frame_stage( const int stage )
 	if ( stage == 7 )
 		frost_world_frame( );
 	if ( stage == 7 )
-		surface_frame( g_cfg.m_snow, g_cfg.m_wire, g_cfg.m_in_game ? g_map : std::string{ } );
+		surface_frame( g_cfg.m_wire, g_cfg.m_in_game ? g_map : std::string{ } );
 }
 
 void n_vp_surface::shutdown( )
@@ -688,51 +551,35 @@ void n_vp_surface::on_shader_param( const std::uint32_t hash, float* value )
 		MESSAGE_INFO( "[vp_surface] wetness: first shader param write ( hash 0x%08x )", hash );
 }
 
-bool n_vp_surface::active( ) { return !g_ctx.m_unloading && ( g_cfg.m_snow.load( std::memory_order_relaxed ) || g_cfg.m_wire.load( std::memory_order_relaxed ) ); }
+bool n_vp_surface::active( ) { return !g_ctx.m_unloading && g_cfg.m_wire.load( std::memory_order_relaxed ); }
 
 /* donor map_surface_draw */
 void n_vp_surface::draw( void* data, const int count, const submit_t& submit )
 {
-	const bool snow      = !g_ctx.m_unloading && g_cfg.m_snow.load( std::memory_order_relaxed );
-	const bool wireframe = !g_ctx.m_unloading && g_cfg.m_wire.load( std::memory_order_relaxed );
-	auto* const list     = static_cast< draw_primitive_t* >( data );
-	if ( ( !snow && !wireframe ) || !list || count <= 0 || count > 16384 ) {
-		submit( data, count );
+	submit( data, count );
+	auto* const list = static_cast< draw_primitive_t* >( data );
+	if ( !active( ) || !list || count <= 0 || count > 16384 )
 		return;
-	}
 	const auto snapshot = g_snapshot.load( );
-	if ( snapshot->m_map.empty( ) ) {
-		submit( data, count );
+	if ( snapshot->m_map.empty( ) )
 		return;
-	}
-	std::vector< std::string > names( snow ? static_cast< std::size_t >( count ) : 0 );
 	std::vector< bool > wire( static_cast< std::size_t >( count ), false );
 	std::size_t wire_count = 0;
 	for ( int i = 0; i < count; ++i ) {
-		bool snow_eligible = false, wire_eligible = false;
-		const auto name = surface_name( list[ i ], snow_eligible, wire_eligible );
-		if ( snow && snow_eligible )
-			names[ static_cast< std::size_t >( i ) ] = name;
-		if ( ( snow && snow_eligible && !snapshot->m_snow.contains( name ) ) || ( wireframe && wire_eligible && !snapshot->m_opaque_world.contains( name ) ) )
+		const auto name = surface_name( list[ i ] );
+		if ( name.empty( ) )
+			continue;
+		if ( !snapshot->m_opaque_world.contains( name ) )
 			request_surface( snapshot->m_map, name );
-		if ( wireframe && wire_eligible && snapshot->m_wireframe && snapshot->m_opaque_world.contains( name ) ) {
+		else if ( snapshot->m_wireframe ) {
 			wire[ static_cast< std::size_t >( i ) ] = true;
 			++wire_count;
 		}
 	}
-	{
-		primitive_restore_t restore( snow ? static_cast< std::size_t >( count ) : 0 );
-		if ( snow )
-			for ( int i = 0; i < count; ++i ) {
-				const auto found = snapshot->m_snow.find( names[ static_cast< std::size_t >( i ) ] );
-				restore.replace( list[ i ], found == snapshot->m_snow.end( ) ? nullptr : found->second );
-			}
-		if ( ( restore.size( ) || wire_count ) && !g_logged_draw.exchange( true ) )
-			MESSAGE_INFO( "[vp_surface] draw: first pass, %zu snow swaps, %zu wire prims of %d", restore.size( ), wire_count, count );
-		submit( data, count );
-	}
 	if ( !wire_count )
 		return;
+	if ( !g_logged_draw.exchange( true ) )
+		MESSAGE_INFO( "[vp_surface] draw: first pass, %zu wire prims of %d", wire_count, count );
 	/* Mori draws wire copies of the prims; here the same prims are re-drawn in place ( wire material + colour, put back after ) as runs
 	   inside the caller's array, the shape remove decals already draws live. originals drew first, their depth occludes the edges */
 	const std::uint32_t wire_rgba = g_cfg.m_wire_rgba.load( std::memory_order_relaxed );

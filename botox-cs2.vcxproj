@@ -254,10 +254,12 @@
     <ClCompile Include="core\features\screen\blind_wire.cpp" />
     <ClCompile Include="core\features\screen\bloom.cpp" />
     <ClCompile Include="core\features\screen\color_correction.cpp" />
+    <ClCompile Include="core\features\screen\depth_fx.cpp" />
     <ClCompile Include="core\features\screen\draw_hook.cpp" />
     <ClCompile Include="core\features\screen\fx.cpp" />
     <ClCompile Include="core\features\screen\hud_point.cpp" />
     <ClCompile Include="core\features\screen\motion_blur.cpp" />
+    <ClCompile Include="core\features\screen\scene_cover.cpp" />
     <ClCompile Include="core\features\screen\scene_depth.cpp" />
     <ClCompile Include="core\features\screen\screen.cpp" />
     <ClCompile Include="core\features\screen\screen_blur.cpp" />
@@ -420,6 +422,7 @@
     <ClInclude Include="core\features\world\vp_rain_vpcf.h" />
     <ClInclude Include="core\features\world\vp_sky.h" />
     <ClInclude Include="core\features\world\vp_sky_lightning.h" />
+    <ClInclude Include="core\features\world\sun_shadow.h" />
     <ClInclude Include="core\features\world\vp_sky_shader.h" />
     <ClInclude Include="core\utils\perf.h" />
     <ClInclude Include="core\cache\cache.h" />
@@ -569,8 +572,10 @@
     <ClInclude Include="core\features\scaleform\sf_scripts.h" />
     <ClInclude Include="core\features\screen\blind_wire.h" />
     <ClInclude Include="core\features\screen\blind_wire_draw.h" />
+    <ClInclude Include="core\features\screen\depth_warp_shader.h" />
     <ClInclude Include="core\features\screen\draw_hook.h" />
     <ClInclude Include="core\features\screen\fx.h" />
+    <ClInclude Include="core\features\screen\scene_cover.h" />
     <ClInclude Include="core\features\screen\ambient_occlusion_math.h" />
     <ClInclude Include="core\features\screen\motion_blur_math.h" />
     <ClInclude Include="core\features\skins\agent_models.inc" />

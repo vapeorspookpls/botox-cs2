@@ -7,7 +7,10 @@
    off screen: fades over the last 1/6 to the border into the average color of the visible sky ( own 1x1 pass, upward rays only ). edge pixels as
    stand-in smeared over floors
    c0..c3 inverse view proj, c4..c7 view proj, c8 = { target w, h, depth w, h }, c9 = { intensity, angle falloff, gun range, max distance },
-   c10 eye, c11 = { steps ( multiple of 4 ), unused, blur px, only reflections }, c12.xy = pass axis, uv per px */
+   c10 eye, c11 = { steps ( multiple of 4 ), sniper lens on, blur px, only reflections }, c12.xy = pass axis, uv per px, c24 + c25 sniper lens
+   ( n_vp_sky_shader::k_scope ).
+   the game draws its crosshair and sniper lens into the 3d picture. behind = the picture without them, what rays read:
+   rgb, a: 0 = nothing drawn here, 1 = crosshair on top, 0.5 = whole picture changed since. lens on: 1 = known, 0 = not visible through the lens */
 namespace n_reflections_math
 {
 #define SSR_COMMON \
@@ -42,13 +45,55 @@ namespace n_reflections_math
 		"ns+=b.xyz*g*saturate(1.0-abs(b.w-c.w)/(c.w*0.03))*saturate(dot(b.xyz,c.xyz)*4.0-2.8);}\n"
 		"return float4(normalize(ns),c.w);}\n";
 
-	/* s0 = frame, a whole row of taps at once ( one by one = 0.2 ms of waiting ). rgb = mean sky color, a = enough sky in view. sky = depth at its clear value or 3d skybox */
+	/* s0 = frame at the hud point, s1 = copy from right before the game's crosshair. 4 corners changed too = a full screen layer, not a crosshair */
+	inline constexpr char k_crosshair_shader[] =
+		"float off(float2 t){float3 d=abs(tex2Dpt(s0,t).rgb-tex2Dpt(s1,t).rgb);return step(0.006,max(d.r,max(d.g,d.b)));}\n"
+		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
+		"float all4=off(float2(0.1,0.1))*off(float2(0.9,0.1))*off(float2(0.1,0.9))*off(float2(0.9,0.9));\n"
+		"return float4(tex2Dpt(s1,uv).rgb,off(uv)*(1.0-0.5*all4));}\n";
+
+	/* both need n_vp_sky_shader::k_scope in front */
+#define SSR_LENS_COMMON \
+	"float3 to_linear(float3 c){return c<=0.04045?c/12.92:pow((abs(c)+0.055)/1.055,2.4);}\n" \
+	"float3 to_srgb(float3 c){return c<=0.0031308?c*12.92:1.055*pow(abs(c),1.0/2.4)-0.055;}\n"
+
+	/* s0 = frame. lens undone: where did the lens put this pixel, past its cross lines, light divided out. the bent rim is left out */
+	inline constexpr char k_unlens_shader[] = SSR_LENS_COMMON
+		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
+		"float2 size=c8.xy,r,g,b,p=uv;\n"
+		"[unroll]for(int i=0;i<4;i++){scope_lens(p*size,size,r,g,b);p+=uv-g;}\n"
+		"scope_lens(p*size,size,r,g,b);\n"
+		"float miss=length((g-uv)*size);\n"
+		"float k=scope_row.y;\n"
+		"float2 c=size*0.5+0.25-4.0*k*scope_row.zw,q=p*size-c;\n"
+		"float w=max(scope_row2.x*0.5,0.5)+min(k*size.y*0.1+0.25,8.0)+1.0;\n"
+		"if(abs(q.x)<w)q.x=q.x<0.0?-w:w;\n"
+		"if(abs(q.y)<w)q.y=q.y<0.0?-w:w;\n"
+		"p=(q+c)/size;\n"
+		"float light=scope_lens(q+c,size,r,g,b);\n"
+		"float l=length((p-0.5)*float2(size.x/size.y,1.0)+1.2*scope_row.zw/size.y);\n"
+		"bool known=miss<1.0&&light>0.1&&l<0.38-0.045*k;\n"
+		"float3 s=float3(tex2D(s0,p-(r-g)).r,tex2D(s0,p).g,tex2D(s0,p-(b-g)).b);\n"
+		"return known?float4(to_srgb(saturate(to_linear(s)/light)),1.0):0.0;}\n";
+
+	/* s0 = reflections, s1 = frame: the reflections go through the lens the rest of the picture went through */
+	inline constexpr char k_lens_composite_shader[] = SSR_LENS_COMMON
+		"float4 main(float2 uv:TEXCOORD0,float4 pos:SV_Position):COLOR0{\n"
+		"float2 ur,ug,ub;float light=scope_lens(pos.xy,c8.xy,ur,ug,ub);\n"
+		"float4 r=tex2D(s0,ur),g=tex2D(s0,ug),b=tex2D(s0,ub),f=tex2Dpt(s1,uv);\n"
+		"float3 a=float3(r.a,g.a,b.a);\n"
+		"float3 seen=to_srgb(to_linear(float3(r.r,g.g,b.b)/max(a,1e-4))*light)*a;\n"
+		"if(c11.w>0.5)return float4(seen,f.a);\n"
+		"return float4(f.rgb*(1.0-a)+seen,f.a);}\n";
+
+	/* s0 = frame, s1 = behind, a whole row of taps at once ( one by one = 0.2 ms of waiting ). rgb = mean sky color, a = enough sky in view. sky = depth at its clear value or 3d skybox */
 	inline constexpr char k_sky_shader[] = SSR_COMMON
 		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
 		"float4 s=0.0;\n"
 		"[loop]for(int y=0;y<18;y++){[unroll]for(int x=0;x<32;x++){\n"
 		"float2 t=(float2(x,y)+0.5)/float2(32.0,18.0);float d=depth_at(t);\n"
-		"if(d<=0.0||d>=1.0||view_z(t)>1e6)s+=float4(tex2Dlod(s0,float4(t,0,0)).rgb,1.0);}}\n"
+		"float4 h=tex2Dlod(s1,float4(t,0,0));bool lens=c11.y>0.5;\n"
+		"if((d<=0.0||d>=1.0||view_z(t)>1e6)&&(!lens||h.a>0.99))s+=float4(lens||h.a>0.0?h.rgb:tex2Dlod(s0,float4(t,0,0)).rgb,1.0);}}\n"
 		"return float4(s.rgb/max(s.a,1.0),saturate(s.a/40.0));}\n";
 
 	/* speed, same picture ( lab\reflect\run.bat compares ):
@@ -101,11 +146,13 @@ namespace n_reflections_math
 		"if(wh-view_z(ua+du*hi)<wh*0.02+abs(wh-1.0/(ia+di*lo))){at=ua+du*hi;cover=1.0;hidden=false;break;}}}\n"
 		"if(cover>0.0)break;}}\n"
 		"if(cover<=0.0&&!hidden&&!back){at=ua+du*stop;cover=1.0;}\n"
+		"float4 h=tex2Dlod(s3,float4(at,0,0));bool lens=c11.y>0.5;if(lens&&h.a<0.99)cover=0.0;\n"
 		"float2 b=saturate(min(at,1.0-at)*6.0);\n"
 		"cover*=b.x*b.x*(3.0-2.0*b.x)*b.y*b.y*(3.0-2.0*b.y);\n"
 		"float4 sky=tex2Dpt(s2,float2(0.5,0.5));\n"
 		"float up=sky.a*saturate(d.z*4.0)*(hidden?0.0:1.0)*(1.0-cover);\n"
-		"float3 col=(tex2Dlod(s1,float4(at,0,0)).rgb*cover+sky.rgb*up)/max(cover+up,1e-4);cover+=up;\n"
+		"float3 seen=lens||h.a>0.0?h.rgb:tex2Dlod(s1,float4(at,0,0)).rgb;\n"
+		"float3 col=(seen*cover+sky.rgb*up)/max(cover+up,1e-4);cover+=up;\n"
 		"float nv=saturate(1.0+dot(e,n));\n"
 		"float fres=0.04+0.96*pow(nv,5.0);\n"
 		"float a=saturate(c9.x*lerp(1.0,fres,c9.y))*cover*facing*saturate(2.0-2.0*z/c9.w);\n"
@@ -125,10 +172,12 @@ namespace n_reflections_math
 		"s+=tex2Dlod(s0,float4(t,0,0))*w;sw+=w;}}\n"
 		"return s/sw;}\n";
 
+	/* s2 = behind: the crosshair stays on top */
 	inline constexpr char k_composite_shader[] = 
 		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
 		"float4 r=tex2Dpt(s0,uv),f=tex2Dpt(s1,uv);\n"
 		"if(c11.w>0.5)return float4(r.rgb,f.a);\n"
+		"if(tex2Dpt(s2,uv).a>0.9)return f;\n"
 		"return float4(f.rgb*(1.0-r.a)+r.rgb,f.a);}\n";
 
 	struct settings_t {
@@ -141,7 +190,8 @@ namespace n_reflections_math
 		bool m_debug      = false;
 	};
 
-	inline constexpr int k_rows = 13;
+	inline constexpr int k_rows      = 26;
+	inline constexpr int k_row_scope = 24; /* 2 rows, n_vp_sky::scope_rows */
 
 	/* false = singular matrix */
 	inline bool constants( const float view_proj[ 4 ][ 4 ], const float width, const float height, const float depth_width, const float depth_height,

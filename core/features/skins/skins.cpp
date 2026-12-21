@@ -1,4 +1,5 @@
 #include "skins_econ.h"
+#include "composite_key.h"
 
 #include "../../../valve/functions/entity_system.h"
 #include "../materials/materials.h"
@@ -1709,9 +1710,7 @@ void f_skins::setup( )
 		scan( "ApplyEconCustomization", "client.dll", "48 89 5C 24 08 57 48 83 EC 20 8B FA 48 8B D9 E8 ? ? ? ? 48 8B CB E8 ? ? ? ? 48 85 C0" ) );
 	s_regen = reinterpret_cast< regen_fn >( scan( "RegenerateWeaponSkin", "client.dll",
 	                                               "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 41 56 41 57 48 83 EC 20 44 0F B6 F2 48 8B F9 E8 ? ? ? ? 45 33 FF" ) );
-	s_create_composite = reinterpret_cast< create_composite_fn >(
-		scan( "CreateWeaponComposite", "client.dll",
-	          "48 85 C9 0F 84 ? ? ? ? 55 56 57 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 45 0F B6 F9 45 0F B6 F0" ) );
+	s_create_composite = reinterpret_cast< create_composite_fn >( scan( "CreateWeaponComposite", "client.dll", n_skins_paint::k_create_composite_sig ) );
 	s_has_custom = reinterpret_cast< has_custom_fn >(
 		scan( "ItemHasCustomVisuals", "client.dll",
 	          "40 53 48 83 EC 20 48 8B D9 48 85 C9 75 08 32 C0 48 83 C4 20 5B C3 48 8D 0D ? ? ? ? FF 15 ? ? ? ? 48 83 38 00" ) );

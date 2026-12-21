@@ -217,9 +217,32 @@ namespace exact_start
 	public:
 		static constexpr float STEP = 1.f / 64.f, HALF = STEP * 0.5f;
 
+		// how far the server's z + rest can be off ours at the start of the cmd (0, 0: no split since the last jump)
+		void Doubt(uint32_t command, float& low, float& high) const
+		{
+			low = high = 0.f;
+			// its own start came from the split: the rows before are of another rest
+			if (Split && command == Marked && Find(command))
+			{
+				low = MarkLow;
+				high = MarkHigh;
+				return;
+			}
+			const Row* const last = Split ? Find(command - 1) : nullptr;
+			if (!last || !last->Air)
+				return;
+			low = -STEP;
+			high = STEP;
+			Narrow(command, nullptr, low, high);
+			if (low > high)
+				low = high = 0.f;
+		}
+
 		// a cmd's first start, as it runs now (newest version counts)
 		void Ran(uint32_t command, const Start& start, bool air)
 		{
+			if (const Row* const last = Find(command - 1); last && Jumped(*last, start))
+				Split = false;
 			Row& row = Rows[command % COMMANDS];
 			row.Command = command;
 			row.Have = true;
@@ -240,47 +263,48 @@ namespace exact_start
 				return false;
 			if (!speed || std::fabs(std::fabs(off) - STEP) > ORIGIN_STEP)
 			{
-				// a real split: our rest says nothing about the server's, nor do the heights before
-				Mark(command, -HALF - ours->At.Rest, HALF - ours->At.Rest);
+				// a real split: our rest says nothing about the server's. Its last cmd often still does
+				Start followed = start;
+				float low = 0.f, high = 0.f;
+				if (Followed(command, followed, low, high))
+					start = followed;
+				else
+				{
+					low = -HALF - start.Rest;
+					high = HALF - start.Rest;
+				}
+				Mark(command, low, high);
 				return false;
+			}
+			const Start was = start;
+			Start followed = start;
+			float low = 0.f, high = 0.f;
+			if (Followed(command, followed, low, high))
+			{
+				Put(start, ours->At, was);
+				start.Rest = followed.Rest;
+				Mark(command, low, high);
+				return true;
 			}
 			// the server's z + rest minus ours
 			const float here[2] = { off - HALF - ours->At.Rest, off + HALF - ours->At.Rest };
-			float low = here[0], high = here[1];
+			low = here[0];
+			high = here[1];
 			if (command == Marked)
 			{
 				low = std::fmax(low, MarkLow);
 				high = std::fmin(high, MarkHigh);
 			}
-			const Row* next = ours;
-			for (uint32_t k = 1; k < COMMANDS && command - k + 1 != Marked; ++k)
-			{
-				const Row* const row = Find(command - k);
-				// a jump sets a new rest
-				if (!row || !row->Air || (next->At.Velocity[2] > 0.f && next->At.Velocity[2] > row->At.Velocity[2]))
-					break;
-				const bool marked = row->Command == Marked;
-				low = std::fmax(low, marked ? MarkLow : -HALF - row->At.Rest);
-				high = std::fmin(high, marked ? MarkHigh : HALF - row->At.Rest);
-				next = row;
-			}
+			if (command != Marked)
+				Narrow(command, ours, low, high);
 			if (low > high)
 			{
 				low = here[0];
 				high = here[1];
 			}
 			const float fix = (low + high) * 0.5f;
-			const Start was = start;
-			start = ours->At;
-			start.Origin[2] = was.Origin[2];
+			Put(start, ours->At, was);
 			start.Rest = std::fmin(std::fmax(ours->At.Rest + fix - off, -HALF), HALF);
-			for (int k = 0; k < 2; ++k)
-			{
-				if (was.Origin[k] != Snap(ours->At.Origin[k]))
-					start.Origin[k] = was.Origin[k];
-				if (std::fabs(was.Velocity[k] - ours->At.Velocity[k]) > VELOCITY_STEP)
-					start.Velocity[k] = was.Velocity[k];
-			}
 			Mark(command, low - fix, high - fix);
 			return true;
 		}
@@ -299,16 +323,127 @@ namespace exact_start
 			return row.Have && row.Command == command ? &row : nullptr;
 		}
 
+		// ours at the server's height, and its x / y / speed where those are not the net's copy of ours
+		static void Put(Start& start, const Start& ours, const Start& was)
+		{
+			start = ours;
+			start.Origin[2] = was.Origin[2];
+			for (int k = 0; k < 2; ++k)
+			{
+				if (was.Origin[k] != Snap(ours.Origin[k]))
+					start.Origin[k] = was.Origin[k];
+				if (std::fabs(was.Velocity[k] - ours.Velocity[k]) > VELOCITY_STEP)
+					start.Velocity[k] = was.Velocity[k];
+			}
+		}
+
+		// a jump sets a new rest, the same on both sides (a catch lifts too, but never this fast)
+		static bool Jumped(const Row& from, const Start& to)
+		{
+			return to.Velocity[2] > 140.f && to.Velocity[2] > from.At.Velocity[2];
+		}
+
+		// what the heights before the cmd leave of it
+		void Narrow(uint32_t command, const Row* next, float& low, float& high) const
+		{
+			for (uint32_t k = 1; k < COMMANDS; ++k)
+			{
+				const Row* const row = Find(command - k);
+				if (!row || !row->Air || (next && Jumped(*row, next->At)))
+					return;
+				const bool marked = row->Command == Marked;
+				low = std::fmax(low, marked ? MarkLow : -HALF - row->At.Rest);
+				high = std::fmin(high, marked ? MarkHigh : HALF - row->At.Rest);
+				if (marked)
+					return;
+				next = row;
+			}
+		}
+
+		// The server's start is off ours, the one before was not: when it fell free in between (our catch missed, or a substitute) or
+		// did not run at all, its rest goes on from there. start.Rest = that one, low / high = how far off it can still be
+		bool Followed(uint32_t command, Start& start, float& low, float& high) const
+		{
+			constexpr float TICK = 1.f / 64.f, FALL = 800.f * TICK, SLACK = 1e-4f;
+			const Row* const last = Find(command - 1);
+			if (!last || !last->Air)
+				return false;
+			low = -HALF - last->At.Rest;
+			high = HALF - last->At.Rest;
+			if (last->Command == Marked)
+			{
+				low = MarkLow;
+				high = MarkHigh;
+			}
+			else if (Split)
+				Narrow(last->Command, last, low, high);
+			else
+				low = high = 0.f;
+			if (low > high)
+				return false;
+			const float middle = (low + high) * 0.5f, rest = last->At.Rest + middle, rise = start.Origin[2] - last->At.Origin[2];
+			const float speed = NetVelocity(last->At.Velocity[2]);
+			float now;
+			if (std::fabs(rise) <= ORIGIN_STEP && std::fabs(start.Velocity[2] - speed) <= VELOCITY_STEP)
+			{
+				// the very place: its x / y are ours too, not the net's copy of them
+				now = rest;
+				for (int k = 0; k < 2; ++k)
+					if (start.Origin[k] == Snap(last->At.Origin[k]))
+						start.Origin[k] = last->At.Origin[k];
+			}
+			else if (std::fabs(start.Velocity[2] - (speed - FALL)) <= VELOCITY_STEP)
+			{
+				const float moved = (speed - FALL * 0.5f) * TICK;
+				now = moved + rest;
+				// it met the wall first and stayed there: that try's rounding is in the rest as well
+				if (!FreeMove(last->At, start))
+					now = moved + (now - std::nearbyint(now * 64.f) * TICK);
+				now -= rise;
+			}
+			else
+				return false;
+			// what of the range fits the height it is at
+			low = std::fmax(low - middle, -HALF - now);
+			high = std::fmin(high - middle, HALF - now);
+			if (low > high + SLACK)
+				return false;
+			const float shift = (low + high) * 0.5f;
+			start.Rest = std::fmin(std::fmax(now + shift, -HALF), HALF);
+			low = std::fmin(low - shift, 0.f);
+			high = std::fmax(high - shift, 0.f);
+			return true;
+		}
+
+		// A tick in the air without a wall: it moves at the speed the accel's first part left, the second part (as much or less) comes after.
+		// A wall's push (1/32 u) is far off that
+		static bool FreeMove(const Start& from, const Start& to)
+		{
+			float across[2], gained[2], dot = 0.f, size = 0.f;
+			for (int k = 0; k < 2; ++k)
+			{
+				const float speed = NetVelocity(from.Velocity[k]);
+				across[k] = (to.Origin[k] - from.Origin[k]) * 64.f - speed;
+				gained[k] = to.Velocity[k] - speed;
+				dot += across[k] * gained[k];
+				size += gained[k] * gained[k];
+			}
+			const float part = size > 0.01f ? std::fmin(std::fmax(dot / size, 0.5f), 1.f) : 0.f;
+			return std::fabs(across[0] - part * gained[0]) + std::fabs(across[1] - part * gained[1]) < 0.15f;
+		}
+
 		// what the server's z + rest can be off ours from this cmd on
 		void Mark(uint32_t command, float low, float high)
 		{
 			Marked = command;
 			MarkLow = low;
 			MarkHigh = high;
+			Split = true;
 		}
 
 		Row Rows[COMMANDS];
 		uint32_t Marked = 0;
 		float MarkLow = 0.f, MarkHigh = 0.f;
+		bool Split = false;
 	};
 }

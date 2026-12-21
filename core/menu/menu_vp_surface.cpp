@@ -1,7 +1,7 @@
 #include "menu_internal.h"
 #include "../features/world/vp_surface.h"
 
-/* visuals > world page "materials" group rows ( Mori world page: model wetness / model frosting / surface snow, map visual controls: map wireframe ) */
+/* visuals > world page "materials" group rows ( Mori world page: model wetness / model frosting, map visual controls: map wireframe ) */
 void menu_vp_surface( )
 {
 	ImGui::Checkbox( "old shaders", &GET_VARIABLE( g_variables.m_old_shaders, bool ) );
@@ -26,17 +26,6 @@ void menu_vp_surface( )
 				ImGui::Checkbox( "keep indoors##frost", &GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool ) );
 				if ( GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool ) )
 					ImGui::SliderFloat( "amount##model frosting", &GET_VARIABLE( g_variables.m_model_frosting_amount, float ), 0.f, 1.f, "%.2f" );
-			},
-			ImVec2( 220.f, -1.f ) );
-	}
-
-	ImGui::Checkbox( "surface snow", &GET_VARIABLE( g_variables.m_surface_snow, bool ) );
-	if ( GET_VARIABLE( g_variables.m_surface_snow, bool ) ) {
-		ImGui::OptionPopup(
-			"surface snow settings",
-			[ & ]( ) {
-				ImGui::TextWrapped( "Blends snow onto upward-facing supported world materials. Visual only; collision and movement stay unchanged." );
-				ImGui::TextWrapped( "%s", n_vp_surface::status( ).c_str( ) );
 			},
 			ImVec2( 220.f, -1.f ) );
 	}

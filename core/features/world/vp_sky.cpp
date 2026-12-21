@@ -310,21 +310,6 @@ namespace
 		return offset;
 	}
 
-	C_BaseEntity* find_light( int& index )
-	{
-		for ( int i = EntitySystem::NextEntityIndex( 0 ); i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
-			C_BaseEntity* entity = EntitySystem::GetEntityByIndex( i );
-			if ( !entity )
-				continue;
-			const CSchemaClassBinding* binding = entity->GetSchemaClassBinding( );
-			if ( binding && binding->szName && !std::strcmp( binding->szName, "C_LightEnvironmentEntity" ) ) {
-				index = i;
-				return entity;
-			}
-		}
-		return nullptr;
-	}
-
 	bool read_angles( C_BaseEntity* entity, Vector3D& out )
 	{
 		__try {
@@ -349,7 +334,7 @@ namespace
 			if ( now < g_light.m_next_search )
 				return;
 			g_light.m_next_search = now + 2.f;
-			if ( !( g_light.m_entity = find_light( g_light.m_index ) ) )
+			if ( !( g_light.m_entity = n_world::find_map_sun( g_light.m_index ) ) )
 				return;
 			MESSAGE_INFO( "[vp_sky] map sun: light_environment index %d", g_light.m_index );
 		}
@@ -430,6 +415,18 @@ n_vp_sky::scope_t n_vp_sky::take_scope( )
 	return g_scope;
 }
 
+void n_vp_sky::scope_rows( const scope_t& scope, float rows[ 2 ][ 4 ] )
+{
+	if ( !scope.m_on )
+		return;
+	rows[ 0 ][ 0 ] = 1.f;
+	rows[ 0 ][ 1 ] = clampf( scope.m_inaccuracy * 2.f, 0.f, 1.f, 0.f );
+	rows[ 0 ][ 2 ] = clampf( scope.m_bob[ 0 ], -4096.f, 4096.f, 0.f );
+	rows[ 0 ][ 3 ] = clampf( scope.m_bob[ 1 ], -4096.f, 4096.f, 0.f );
+	rows[ 1 ][ 0 ] = static_cast< float >( std::clamp( scope.m_line_width, 0, 4096 ) );
+	rows[ 1 ][ 1 ] = static_cast< float >( std::clamp( scope.m_gap, 0, 4096 ) );
+}
+
 /* render thread at the hud point, lock held */
 bool n_vp_sky::run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const scope_t& scope )
 {
@@ -470,14 +467,7 @@ bool n_vp_sky::run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ], const
 		block[ k_row_depth ][ 2 ] = g_sky_z;
 		block[ k_row_depth ][ 3 ] = sign;
 		block[ k_row_out ][ 0 ]   = 1.f;
-		if ( scope.m_on ) {
-			block[ k_row_scope ][ 0 ]  = 1.f;
-			block[ k_row_scope ][ 1 ]  = clampf( scope.m_inaccuracy * 2.f, 0.f, 1.f, 0.f );
-			block[ k_row_scope ][ 2 ]  = clampf( scope.m_bob[ 0 ], -4096.f, 4096.f, 0.f );
-			block[ k_row_scope ][ 3 ]  = clampf( scope.m_bob[ 1 ], -4096.f, 4096.f, 0.f );
-			block[ k_row_scope2 ][ 0 ] = static_cast< float >( std::clamp( scope.m_line_width, 0, 4096 ) );
-			block[ k_row_scope2 ][ 1 ] = static_cast< float >( std::clamp( scope.m_gap, 0, 4096 ) );
-		}
+		scope_rows( scope, &block[ k_row_scope ] );
 
 		ID3D11PixelShader* const shader = n_fx::pixel_shader( depth.m_samples > 1 ? k_shader_ms : k_shader );
 		if ( !shader )

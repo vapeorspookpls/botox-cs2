@@ -222,6 +222,19 @@ inline bool hands_adopt(const prediction::State &s,const Target &t,bool real_bin
 inline bool jump_ready(const prediction::State &s)
 {return float(s.tick+1)*(1.f/64)+.00001f>=s.ladder_jump_time;}
 inline float into_yaw(const Target &t){return std::atan2(-t.normal.y,-t.normal.x)*57.295779513f;}
+// LadderMove (client 0x8dbd70): 200 a key along the view, the part off the wall turned into down, all * sv_ladder_scale_speed.
+// W at pitch 89 = 156 down, D pointing off the wall = 156 more; 89 not 90 deg off the normal cancels W's sideways creep.
+// ponytail: 0.78 fixed, read sv_ladder_scale_speed if a server changes it
+inline constexpr float slide_speed=2*200*.78f;
+inline Action slide_action(const prediction::State &s,const Target &t)
+{
+    Action a;a.forward=1;a.pitch=89;a.yaw=into_yaw(t);
+    // within 1u of the floor the off-wall key also pushes 200 off the ladder: last tick(s) with W alone
+    if(t.bottom_known&&s.origin[2]-t.bottom<=slide_speed/64+1)return a;
+    Vec n{s.ladder_normal[0],s.ladder_normal[1],0};if(horizontal(n)<.1f)n=t.normal;
+    if(horizontal(n)<.1f)return a;
+    a.left=-1;a.yaw=std::remainder(std::atan2(n.y,n.x)*57.295779513f+89,360.f);return a;
+}
 // rush: grab goal + strafe boost from afar (no 3u park), used only once the parked catch is forecast to miss
 inline Action approach_action(const prediction::State &s,const Target &t,Vec half,float camera_pitch,const Physics &physics={},bool grab=false,bool approach=true,bool rush=false)
 {
@@ -299,6 +312,24 @@ bool rollout(Driver &d,const prediction::State &root,int ticks,Policy policy,Sto
 // rush only for a short drop left (hop at a ladder foot): a tall ladder keeps waiting for the fast-slide window
 inline bool rush_drop(const prediction::State &s,const Target &t,Vec half,const Physics &p)
 {return time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),p.gravity)<=.5f;}
+// early grab: a short fall never gets to slide_speed for long enough (243u from rest), the ladder beats the air there.
+// Only falling, beside the face. taken = ticks until the catch, z = height at it
+inline bool slide_beats_fall(const prediction::State &s,const Target &t,Vec half,const Physics &p,float taken,float z)
+{
+    const float h=catch_height(t,half);
+    return s.velocity[2]<=0&&z>h&&taken/64+(z-h)/slide_speed+3.f/64<time_to_height(s.origin[2],s.velocity[2],h,p.gravity);
+}
+inline int early_ticks(const prediction::State &s,const Target &t,Vec half,const Physics &p)
+{
+    const auto c=face_contact(s,t,half);
+    if(!t.bottom_known||t.side_path||!c.overlap||c.gap<-.5f||c.gap>16)return 0;
+    const float close=std::max(0.f,c.gap-2)/std::max(-dot(velocity(s),t.normal),p.air_cap);
+    const float z=s.origin[2]+s.velocity[2]*close-p.gravity*close*close*.5f;
+    return slide_beats_fall(s,t,half,p,close*64,z)?int(close*64)+6:0;
+}
+// the rush catch really is quicker down than the fall
+inline bool early_pays(const Plan &v,const Target &t,Vec half,const Physics &p)
+{return v.end==End::catching&&slide_beats_fall(v.states[0],t,half,p,float(v.count),v.states[v.count].origin[2]);}
 // rush (log 12-09 10:53 a13/a14/a17: parked catch arrived late or attached outside the fast-slide window -> fell to the
 // floor): push into the face now, jump held from 6u, any attach that holds or lands = caught (ride_plan slides it down).
 // doomed: this forecast reached the floor uncaught or attached outside the window (not a face mismatch)
@@ -312,7 +343,7 @@ template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,co
     if(approach&&!reachable(root,target,half,physics))return fail("Ladder out of reach before the catch window");
     const bool support=floor_exit(target,half);
     int first=-1;bool caught=false,rejected=false,mismatch=false;float entry_speed{};Plan p;const char *rejection="Catch forecast rejected";
-    if(!rollout(d,root,ticks,[&](const auto &s,int index){if(ladder(s)){Action a;a.jump=1;a.pitch=pitch;a.yaw=into_yaw(target);return a;}
+    if(!rollout(d,root,ticks,[&](const auto &s,int index){if(ladder(s)){if(rush&&s.velocity[2]>-slide_speed)return slide_action(s,target);Action a;a.jump=1;a.pitch=pitch;a.yaw=into_yaw(target);return a;}
         if(rush){auto a=approach_action(s,target,half,pitch,physics,true,approach,true);if(face_contact(s,target,half).gap>6)a.jump=0;return a;}
         if(index==0&&opening&&!catch_window(s,target,half))return *opening;
         // Preserve enough lateral overlap for the native cooldown, rather than
@@ -405,9 +436,9 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
                 if(exit_ready(s,target,half)){a.jump=press?2:mode==1?0:1;a.duck=ducked&&press;if(away&&press){a.forward=-1;a.pitch=0;}return a;}
                 if(near_bottom(s,target)&&!jump_ready(s)&&s.velocity[2]>=-200)
                 {a.jump=mode==1?0:1;return a;}
-                // Preserve fast freefall only inside the actual native cooldown.
-                if(!jump_ready(s)&&s.velocity[2]<-200){a.jump=1;return a;}
-                a.forward=1;a.pitch=89;return a; // legal native down input, never a rotating side direction
+                // Preserve freefall inside the native cooldown only while it beats the slide keys.
+                if(!jump_ready(s)&&s.velocity[2]<(near_bottom(s,target)?-200:-slide_speed)){a.jump=1;return a;}
+                return slide_action(s,target);
             }
             if(ground(s))
             {

@@ -1,6 +1,6 @@
 #pragma once
-/* Mori map surface effects 1:1 ( Features\CSkins\source2_data.h + Features\CMapVisuals\material_policy.h + snow_material.h ):
-   bounded VPK / resource / binary KV3 readers, material name policy, snow material source, archive worker.
+/* Mori map surface effects 1:1 ( Features\CSkins\source2_data.h + Features\CMapVisuals\material_policy.h ):
+   bounded VPK / resource / binary KV3 readers, material name policy, archive worker.
    lz4 / zstd = tier0 V_ exports ( same lib Mori vendors ). formats per ValveResourceFormat ( MIT ) */
 #include <Windows.h>
 
@@ -15,14 +15,11 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <locale>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -573,14 +570,12 @@ namespace n_vp_surface::src
 		}
 	};
 
-	/* ---- snow_material.h ---- */
+	/* ---- which materials take the wireframe ---- */
 
-	inline constexpr std::size_t material_limit       = 256;
-	inline constexpr std::string_view snow_reference = "materials/cbble/brick_wall_11/brick_wall_11b_snow_blend_1.vmat";
+	inline constexpr std::size_t material_limit = 256;
 
 	struct Definition {
-		std::string key, source, error;
-		std::vector< std::string > resources;
+		std::string key;
 		bool opaque_world{ };
 	};
 
@@ -594,13 +589,6 @@ namespace n_vp_surface::src
 			return double( *value );
 		throw std::runtime_error( "Unexpected material number" );
 	}
-
-	inline bool identifier( std::string_view name )
-	{
-		return !name.empty( ) && name.size( ) <= 128 && std::all_of( name.begin( ), name.end( ), []( unsigned char c ) { return std::isalnum( c ) || c == '_'; } );
-	}
-
-	using Parameters = std::map< std::string, std::string, std::less<> >;
 
 	inline bool opaque_world_material( const Node& material )
 	{
@@ -623,91 +611,6 @@ namespace n_vp_surface::src
 				return false;
 		}
 		return true;
-	}
-
-	inline Parameters parameters( const Node& material, std::vector< std::string >& resources )
-	{
-		Parameters result;
-		const auto add = [ & ]( const Node& entry, std::string text ) {
-			const auto name = entry.get( "m_name" ).text( );
-			check( identifier( name ) && result.size( ) < 512, "Invalid material parameter" );
-			result.insert_or_assign( name, std::move( text ) );
-		};
-		for ( const auto& entry : material.get( "m_intParams" ).array( ) )
-			add( entry, std::to_string( entry.get( "m_nValue" ).integer( ) ) );
-		const auto scalar = []( double value ) {
-			check( std::isfinite( value ) && std::abs( value ) <= 1e10, "Invalid material numeric value" );
-			std::ostringstream stream;
-			stream.imbue( std::locale::classic( ) );
-			stream << std::setprecision( 9 ) << value;
-			return stream.str( );
-		};
-		for ( const auto& entry : material.get( "m_floatParams" ).array( ) )
-			add( entry, scalar( number( entry.get( "m_flValue" ) ) ) );
-		for ( const auto& entry : material.get( "m_vectorParams" ).array( ) ) {
-			const auto& v = entry.get( "m_value" ).array( );
-			check( v.size( ) == 4, "Invalid material vector" );
-			add( entry, "[" + scalar( number( v[ 0 ] ) ) + ", " + scalar( number( v[ 1 ] ) ) + ", " + scalar( number( v[ 2 ] ) ) + ", " + scalar( number( v[ 3 ] ) ) + "]" );
-		}
-		for ( const auto& entry : material.get( "m_textureParams" ).array( ) ) {
-			const auto path = normalize( entry.get( "m_pValue" ).text( ) );
-			check( resource_path( path ) && path.ends_with( ".vtex" ), "Unsupported material texture reference" );
-			add( entry, "resource:\"" + path + "\"" );
-			resources.push_back( path );
-		}
-		return result;
-	}
-
-	inline Definition snow_definition( const Node& original, const Node& reference )
-	{
-		Definition result;
-		const auto shader = original.get( "m_shaderName" ).text( );
-		check( shader == "csgo_environment.vfx" || shader == "csgo_environment_blend.vfx", "Surface shader is unsupported" );
-		check( original.get( "m_dynamicParams" ).array( ).empty( ), "Animated material parameters are unsupported" );
-		auto values        = parameters( original, result.resources );
-		const auto enabled = [ & ]( const char* name ) {
-			const auto it = values.find( name );
-			return it != values.end( ) && it->second != "0";
-		};
-		check( !enabled( "F_TRANSLUCENT" ) && !enabled( "F_ALPHA_TEST" ) && !enabled( "F_DISABLE_Z_BUFFERING" ) && !enabled( "F_DISABLE_Z_WRITE" ),
-		       "Transparent or special surface skipped" );
-		check( values.contains( "g_tColor1" ) && values.contains( "g_tNormal1" ), "Surface lacks the environment texture layout" );
-		const bool blend = shader == "csgo_environment_blend.vfx";
-		check( !blend || ( !enabled( "F_ENABLE_LAYER_3" ) && values.contains( "g_tColor2" ) ), "All material blend layers are already in use" );
-		check( !blend || enabled( "F_USE_NEW_BLENDING" ), "Legacy blended surface is unsupported" );
-		std::vector< std::string > template_resources;
-		const auto snow = parameters( reference, template_resources );
-		check( reference.get( "m_shaderName" ).text( ) == "csgo_environment_blend.vfx" && snow.contains( "g_tColor2" ) && snow.contains( "g_tNormal2" ) &&
-		           snow.contains( "g_tHeight2" ),
-		       "Installed snow reference is unavailable" );
-		/* layer settings + textures from the installed cbble material; existing layers keep theirs */
-		const char layer = blend ? '3' : '2';
-		for ( const auto& [ name, value ] : snow ) {
-			if ( name.ends_with( '2' ) ) {
-				auto target   = name;
-				target.back( ) = layer;
-				values.insert_or_assign( std::move( target ), value );
-				if ( value.starts_with( "resource:\"" ) )
-					result.resources.push_back( value.substr( 10, value.size( ) - 11 ) );
-			} else if ( name.starts_with( "g_flSnowGlint" ) )
-				values.try_emplace( name, value );
-		}
-		values[ "F_USE_NEW_BLENDING" ]                                     = "1";
-		values[ std::string( "F_BLEND_BY_FACING_DIRECTION_" ) + layer ] = "1";
-		values[ std::string( "g_bSnowLayer" ) + layer ]                  = "1";
-		/* world +Z = the native snow-facing default ( not the wetness horizontal tolerance ) */
-		values[ std::string( "g_vFacingDirection" ) + layer ] = "[0, 0, 1, 0]";
-		if ( blend )
-			values[ "F_ENABLE_LAYER_3" ] = "1";
-		result.source = "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n "
-		                "shader = \"csgo_environment_blend.vfx\"\n";
-		for ( const auto& [ name, value ] : values )
-			result.source += " " + name + " = " + value + "\n";
-		result.source += "}\n";
-		std::sort( result.resources.begin( ), result.resources.end( ) );
-		result.resources.erase( std::unique( result.resources.begin( ), result.resources.end( ) ), result.resources.end( ) );
-		check( result.resources.size( ) <= 64, "Too many surface dependencies" );
-		return result;
 	}
 
 	/* map VPK: same format, own directory name ( ar_pool_day.vpk ships 85 vmat_c ) */
@@ -784,7 +687,7 @@ namespace n_vp_surface::src
 		return result;
 	}
 
-	/* one worker thread: archive reads, decompression, kv3 decode, snow source. never touches native game state */
+	/* one worker thread: archive reads, decompression, kv3 decode. never touches native game state */
 	class Preparation
 	{
 		struct Request {
@@ -802,7 +705,6 @@ namespace n_vp_surface::src
 		void work( )
 		{
 			std::unique_ptr< Archive > archive;
-			Node reference;
 			std::unique_ptr< MapArchive > map;
 			std::string selected_map;
 			for ( ;; ) {
@@ -842,18 +744,8 @@ namespace n_vp_surface::src
 					Resource resource{ std::move( bytes ) };
 					auto original           = KV3{ }.read( resource.block( resource.index( "DATA" ) ) );
 					definition.opaque_world = opaque_world_material( original );
-					check( definition.opaque_world, "Special, transparent or non-world surface skipped" );
-					if ( !reference.has( "m_shaderName" ) ) {
-						Resource snow_resource{ archive->read( std::string( snow_reference ) + "_c" ) };
-						reference = KV3{ }.read( snow_resource.block( snow_resource.index( "DATA" ) ) );
-					}
-					auto snow            = snow_definition( original, reference );
-					definition.source    = std::move( snow.source );
-					definition.resources = std::move( snow.resources );
-					for ( const auto& dependency : definition.resources )
-						check( archive->contains( dependency + "_c" ) || ( map && map->contains( dependency + "_c" ) ), "Surface dependency is missing from the installed game" );
-				} catch ( const std::exception& error ) {
-					definition.error = error.what( );
+				} catch ( const std::exception& ) {
+					/* unreadable = not opaque, keeps its plain draw */
 				}
 				{
 					std::scoped_lock lock( mutex_ );

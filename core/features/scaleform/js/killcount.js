@@ -66,7 +66,7 @@ var KcNoGlow = function (cards) {
 		for (var hit of owner.FindChildrenWithClassTraverse(listener))
 			hit.RemoveClass(listener);
 		for (var lit of owner.FindChildrenWithClassTraverse(trigger))
-			lit.RemoveClass(trigger);
+			SfDropClass(lit, trigger);
 	}
 };
 

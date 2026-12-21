@@ -26,6 +26,9 @@ namespace
 
 	// CUtlVector< CompositeMaterialInputLooseVariable_t >::AddToTail element size ( imul 0x288, schema class size 0x288 )
 	constexpr std::size_t k_loose_var_size = 0x288;
+	constexpr std::size_t k_container_size = 0x138;
+	// CBufferString empty inline state, the game's own constructors write it
+	constexpr std::uint32_t k_buffer_string_flags = 0xC00000C8;
 	// CompositeMaterialInputLooseVariableType_t LOOSE_VARIABLE_TYPE_COLOR4 ( schema enum )
 	constexpr int k_loose_color4 = 9;
 	constexpr std::size_t k_attr_size = 0x48;
@@ -42,6 +45,7 @@ namespace
 	std::atomic< unsigned long > g_build_thread{ 0 };
 	std::uint32_t g_build_colors[ 4 ]{ };
 	int g_build_appended = 0;
+	bool g_build_exposed = false;
 	std::atomic< int > g_log_left{ 64 };
 
 	bool item_def_kit( void* item, std::uint16_t& def, int& kit )
@@ -93,8 +97,9 @@ namespace
 		}
 	}
 
-	using add_fn = void( __fastcall* )( void*, void* );
-	add_fn o_add = nullptr;
+	using add_fn = int( __fastcall* )( void*, void* );
+	add_fn o_add           = nullptr;
+	add_fn o_add_container = nullptr;
 
 	// AddToTail moves the element ( name CUtlString ownership goes to the vector, tier0 heap ), source is never destructed
 	void append_color( void* vector, int index, std::uint32_t color )
@@ -109,32 +114,64 @@ namespace
 		*reinterpret_cast< char** >( entry )                       = name;
 		*reinterpret_cast< int* >( entry + o_var_type )             = k_loose_color4;
 		*reinterpret_cast< std::uint32_t* >( entry + o_var_color ) = color;
+		*reinterpret_cast< std::uint32_t* >( entry + 0x9C )        = k_buffer_string_flags;
+		*reinterpret_cast< std::uint32_t* >( entry + 0x184 )       = k_buffer_string_flags;
+		*reinterpret_cast< int* >( entry + 0x280 )                 = 0x200;
 		o_add( vector, entry );
 	}
 
-	void __fastcall hk_add( void* vector, void* var )
+	int __fastcall hk_add( void* vector, void* var )
 	{
 		const bool ours = !g_ctx.m_unloading && g_build_thread.load( ) == GetCurrentThreadId( ) && is_seed_var( var );
-		o_add( vector, var );
+		const int index = o_add( vector, var );
 		if ( !ours )
-			return;
+			return index;
 
 		for ( int i = 0; i < 4; i++ )
 			append_color( vector, i, g_build_colors[ i ] );
 		g_build_appended++;
+		return index;
 	}
 
-	// C_EconItemView* item, owner entity, ... ( 8 args: callers write [rsp+0x20..0x38], callee reads [rbp+0x590..0x5a8] )
-	using build_fn = void( __fastcall* )( void*, void*, void*, int, bool, bool, void*, bool );
+	// the request's first container is econ_instance ( holds the seed ). community kits copy exposed_params over it with their own
+	// g_vColor0-3: same alias in the request replaces those by name, kits without it never read it
+	int __fastcall hk_add_container( void* vector, void* container )
+	{
+		const bool ours = !g_ctx.m_unloading && g_build_thread.load( ) == GetCurrentThreadId( ) && g_build_appended > 0 && !g_build_exposed;
+		const int index = o_add_container( vector, container );
+		if ( !ours )
+			return index;
+		g_build_exposed = true;
+
+		constexpr char k_alias[] = "exposed_params";
+		char* alias = static_cast< char* >( s_alloc( sizeof( k_alias ) ) );
+		if ( !alias )
+			return index;
+		std::memcpy( alias, k_alias, sizeof( k_alias ) );
+
+		// +0 enabled, +4 source type ( 3 = loose variables ), +0xf0 alias, +0xf8 variable vector; moved into the request like the variables
+		alignas( 16 ) std::uint8_t entry[ k_container_size ]{ };
+		entry[ 0 ]                                         = 1;
+		*reinterpret_cast< int* >( entry + 4 )             = 3;
+		*reinterpret_cast< std::uint32_t* >( entry + 0xC ) = k_buffer_string_flags;
+		*reinterpret_cast< char** >( entry + 0xF0 )        = alias;
+		for ( int i = 0; i < 4; i++ )
+			append_color( entry + 0xF8, i, g_build_colors[ i ] );
+		o_add_container( vector, entry );
+		return index;
+	}
+
+	// weapon, C_EconItemView* item, force, has custom visuals, null
+	using build_fn = void( __fastcall* )( void*, void*, bool, bool, void* );
 	build_fn o_build = nullptr;
 
-	void __fastcall hk_build( void* item, void* owner, void* a3, int a4, bool a5, bool a6, void* a7, bool a8 )
+	void __fastcall hk_build( void* weapon, void* item, bool force, bool custom, void* a5 )
 	{
 		rule_t rule{ };
 		std::uint16_t def = 0;
 		int kit           = 0;
 		if ( g_ctx.m_unloading || !match_rule( item, rule, def, kit ) ) {
-			o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+			o_build( weapon, item, force, custom, a5 );
 			return;
 		}
 
@@ -142,19 +179,20 @@ namespace
 		if ( !g_build_thread.compare_exchange_strong( expected, GetCurrentThreadId( ) ) ) {
 			if ( g_log_left-- > 0 )
 				MESSAGE_INFO( "[f_skins] paint build def %u kit %d skipped: other build in progress", def, kit );
-			o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+			o_build( weapon, item, force, custom, a5 );
 			return;
 		}
 
 		std::memcpy( g_build_colors, rule.m_colors, sizeof( g_build_colors ) );
 		g_build_appended = 0;
-		o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+		g_build_exposed  = false;
+		o_build( weapon, item, force, custom, a5 );
 		const int appended = g_build_appended;
 		g_build_thread     = 0;
 
 		if ( g_log_left-- > 0 )
-			MESSAGE_INFO( "[f_skins] paint build item %p def %u kit %d: g_vColor0-3 appended %d time(s) ( 0 = seed var not seen, colours not applied )",
-			              item, def, kit, appended );
+			MESSAGE_INFO( "[f_skins] paint build item %p def %u kit %d: g_vColor0-3 appended %d time(s) exposed %d ( 0 = not seen, colours not applied )",
+			              item, def, kit, appended, g_build_exposed ? 1 : 0 );
 	}
 
 	// composite request: +0 model handle
@@ -196,13 +234,10 @@ bool n_skins_paint::setup( )
 		return false;
 	}
 
-	ok = HooksManager::CreateHook( "CompositeMaterialInput_AddToTail", "client.dll",
-	                               "48 89 6C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 48 63 29 4C 8B F2 48 8B F9 3B 69 10 0F 85 ? ? ? ? F7 41 14 00 00 00 40 0F "
-	                               "85 ? ? ? ? 8B 49 10 48 89 5C 24 30 48 89 74 24 38 81 F9 FE FF FF 7F 7E 0B BA 01 00 00 00 FF 15 ? ? ? ? 8B 4F 10 41 B9 88 "
-	                               "02 00 00",
-	                               false, &o_add, reinterpret_cast< void* >( hk_add ) );
-	ok = ok && HooksManager::CreateHook( "BuildModernWeaponSkinMaterial", "client.dll", "48 85 C9 0F 84 ? ? ? ? 48 8B C4 48 89 50 10", false, &o_build,
-	                                     reinterpret_cast< void* >( hk_build ) );
+	ok = HooksManager::CreateHook( "CompositeMaterialInput_AddToTail", "client.dll", k_add_loose_var_sig, false, &o_add, reinterpret_cast< void* >( hk_add ) );
+	ok = ok && HooksManager::CreateHook( "CompositeMaterialContainer_AddToTail", "client.dll", k_add_container_sig, false, &o_add_container,
+	                                     reinterpret_cast< void* >( hk_add_container ) );
+	ok = ok && HooksManager::CreateHook( "CreateWeaponComposite", "client.dll", k_create_composite_sig, false, &o_build, reinterpret_cast< void* >( hk_build ) );
 	return ok;
 }
 

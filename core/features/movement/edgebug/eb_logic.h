@@ -238,6 +238,26 @@ namespace EdgeBugLogic
 		return std::fabs( std::remainder( std::atan2( dy, dx ) * k_rad2deg - aim_yaw, 360.f ) );
 	}
 
+	constexpr float k_turn_cost = 0.5f; // plan score = aim err + this x path turn
+
+	// least score any plan can have. Its end lies at most its own turn T off its first heading, so facing an aim D away costs
+	// ( D - T ) + T / 2 >= D / 2. aim runs from `aim` over `sweep` degrees ( plan length ), first_push = most u/s before the first move
+	inline float least_plan_err( const float vel_yaw, const float speed, const float first_push, const float aim, const float sweep )
+	{
+		if ( first_push >= speed )
+			return 0.f;
+		const float a = std::remainder( aim - vel_yaw, 360.f ), b = a + sweep;
+		if ( a * b <= 0.f || std::fabs( b ) >= 360.f )
+			return 0.f;
+		const float away = std::min( std::fabs( a ), std::fabs( std::remainder( b, 360.f ) ) );
+		return k_turn_cost * std::max( 0.f, away - std::asin( first_push / speed ) * k_rad2deg );
+	}
+	// a new plan replaces the held one only when clearly better
+	inline bool keep_plan( const float best_err, const float held_err )
+	{
+		return best_err > held_err - 4.f;
+	}
+
 	// large delta: only a near-180 flip counts
 	inline bool large_delta( float y1, float y2 )
 	{

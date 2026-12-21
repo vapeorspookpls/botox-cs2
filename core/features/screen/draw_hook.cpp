@@ -32,7 +32,7 @@ namespace
 		n_vp_grenadefx::before_draw( context );
 		if ( !n_sheen_draw::replace( context, redraw ) )
 			draw( );
-		n_vp_grenadefx::after_draw( context );
+		n_vp_grenadefx::after_draw( context, redraw );
 		n_inner_glow::after_draw( context, redraw );
 		n_scene_depth::on_draw( context );
 	}

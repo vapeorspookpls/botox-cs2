@@ -1,6 +1,7 @@
 #include "../features.h"
 #include "fx.h"
 #include "blind_wire.h"
+#include "scene_cover.h"
 #include "../world/vp_rain.h"
 #include "../world/vp_grenadefx.h"
 #include "../esp/inner_glow.h"
@@ -17,12 +18,15 @@ void f_screen::setup( )
 	n_motion_blur::preload( );
 	n_reflections::preload( );
 	n_ambient_occlusion::preload( );
+	n_depth_fx::preload( );
 	n_blind_wire::preload( );
+	n_scene_cover::preload( );
 	n_vp_sky::preload( );
 	n_bloom::preload( );
 	n_color_correction::preload( );
 	n_screen_blur::preload( );
 	n_vp_rain::droplets_preload( );
+	n_hud_point::setup( );
 }
 
 /* unload thread, Present can be mid pass: the lock waits it out, g_dead stops the next one */
@@ -38,6 +42,8 @@ void f_screen::shutdown( )
 	n_motion_blur::release( );
 	n_reflections::release( );
 	n_ambient_occlusion::release( );
+	n_depth_fx::release( );
+	n_scene_cover::release( );
 	n_blind_wire::release( );
 	n_vp_sky::release( );
 	n_vp_rain::droplets_release( );
@@ -61,6 +67,7 @@ void f_screen::on_override_view( CViewSetup* setup )
 	const float origin[ 3 ] = { setup->Origin.x, setup->Origin.y, setup->Origin.z };
 	const float angles[ 3 ] = { setup->Angles.x, setup->Angles.y, setup->Angles.z };
 	n_motion_blur::on_override_view( origin, angles );
+	n_depth_fx::on_override_view( );
 	n_hud_point::on_override_view( );
 }
 

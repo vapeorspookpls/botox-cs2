@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 
-struct ID3D11DeviceContext;
+#include "../screen/draw_hook.h"
 
 /* amphs grenade colors: smoke tint ( smoke_volume.vmat copy ), molotov tint ( C_Inferno effect name -> tintable copy, cp 16 ),
    he explosion tint ( stock vpcf binding data -> tintable copy ), smoke transparency + flash color ( d3d11 around one scene layer draw ) */
@@ -23,7 +23,7 @@ namespace n_vp_grenadefx
 	void on_present( );
 	/* draw_hook.cpp dispatch ( DrawIndexed / DrawIndexedInstanced ) + own Draw / DrawInstanced hooks, any recording thread */
 	void before_draw( ID3D11DeviceContext* context );
-	void after_draw( ID3D11DeviceContext* context );
+	void after_draw( ID3D11DeviceContext* context, const n_draw_hook::redraw_t& redraw );
 	/* f_screen::shutdown, unload thread, BEFORE it takes n_fx::g_lock */
 	void render_shutdown( );
 
@@ -40,6 +40,8 @@ namespace n_vp_grenadefx
 		void preload( );
 		void on_present( );
 		bool wants( );
+		/* how much of the smoke stays on screen, 1 = all */
+		float opacity( );
 		void on_layer( bool final_pass );
 		void before_draw( ID3D11DeviceContext* context );
 		void after_draw( ID3D11DeviceContext* context );

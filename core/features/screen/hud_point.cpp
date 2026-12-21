@@ -1,10 +1,12 @@
 #include "blind_wire.h"
 #include "draw_hook.h"
 #include "fx.h"
+#include "scene_cover.h"
 #include "motion_blur_math.h"
 #include "../world/vp_sky.h"
 #include "../world/vp_rain.h"
 
+#include "../../hooks/hooks.h"
 #include "../../utils/utils.h"
 #include "../../../valve/math/math.h"
 
@@ -43,19 +45,19 @@ namespace
 	};
 	constexpr int k_mark_x = -31337, k_mark_y = -4242, k_mark_w = 777, k_mark_h = 77;
 
-	/* recorded targets, one ref each until their mark replays */
+	/* recorded targets, one ref each until their mark replays. hud point ones first, then the ones from right before the game's crosshair */
 	constexpr int k_targets = 4;
-	std::atomic< ID3D11RenderTargetView* > g_targets[ k_targets ]{ };
+	std::atomic< ID3D11RenderTargetView* > g_targets[ k_targets * 2 ]{ };
 	/* view proj read while this frame records ( the hud point replays later, the game thread may be on the next frame by then ) */
 	float g_view_proj[ k_targets ][ 4 ][ 4 ]{ };
 	bool g_view_proj_ok[ k_targets ]{ };
 	n_vp_sky::scope_t g_scope[ k_targets ]{ };
-	std::atomic< unsigned > g_next{ 0 };
+	std::atomic< unsigned > g_next{ 0 }, g_next_crosshair{ 0 };
 
 	int mark_slot( const D3D11_RECT& r )
 	{
 		const long slot = k_mark_y - r.top;
-		return r.left == k_mark_x && r.right == k_mark_x + k_mark_w && r.bottom - r.top == k_mark_h && slot >= 0 && slot < k_targets ? static_cast< int >( slot ) : -1;
+		return r.left == k_mark_x && r.right == k_mark_x + k_mark_w && r.bottom - r.top == k_mark_h && slot >= 0 && slot < k_targets * 2 ? static_cast< int >( slot ) : -1;
 	}
 
 	void put_target( const int slot, ID3D11RenderTargetView* rtv )
@@ -75,7 +77,7 @@ namespace
 	int g_registered = 0; /* game thread: 0 not tried, 1 on, -1 failed */
 	void* g_service  = nullptr;
 
-	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ) || n_blind_wire::wanted( ); }
+	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_depth_fx::wanted( ) || n_vp_rain::droplets_wanted( ) || n_blind_wire::wanted( ); }
 
 	/* blind wire: callback + hook in place before the first flash, its frames only cost something while blind */
 	bool armed( ) { return wanted( ) || n_blind_wire::enabled( ); }
@@ -96,6 +98,58 @@ namespace
 		return ( *static_cast< void*** >( object ) )[ index ];
 	}
 
+	/* recording thread: target bound in this render context, with a ref. nullptr = none, or the context is not the one we know */
+	ID3D11RenderTargetView* bound_target( void* context )
+	{
+		static std::atomic< void* > s_good{ nullptr };
+		static std::atomic< int > s_offset{ 0 };
+		static std::atomic< bool > s_logged{ false };
+
+		void* const scissors = slot( context, k_slot_context_scissors );
+		if ( scissors != s_good.load( ) ) {
+			const auto* const code = static_cast< const std::uint8_t* >( slot( context, k_slot_context_target ) ) + k_target_code;
+			if ( std::memcmp( scissors, k_scissor_bytes, sizeof( k_scissor_bytes ) ) != 0 || std::memcmp( code, k_target_bytes, sizeof( k_target_bytes ) ) != 0 ) {
+				if ( !s_logged.exchange( true ) )
+					MESSAGE_ERROR( "[f_screen] hud point: render context slots changed ( %p ), screen passes off", scissors );
+				return nullptr;
+			}
+			int offset = 0;
+			std::memcpy( &offset, code + sizeof( k_target_bytes ), sizeof( offset ) );
+			s_offset = offset;
+			s_good   = scissors;
+		}
+
+		auto* const rtv = *reinterpret_cast< ID3D11RenderTargetView** >( static_cast< std::uint8_t* >( context ) + s_offset.load( ) );
+		if ( !rtv ) {
+			++g_no_target;
+			return nullptr;
+		}
+		rtv->AddRef( );
+		return rtv;
+	}
+
+	void record_mark( void* context, const int index )
+	{
+		rect_t mark{ k_mark_x, k_mark_y - index, k_mark_w, k_mark_h };
+		reinterpret_cast< void( __fastcall* )( void*, int, rect_t* ) >( slot( context, k_slot_context_scissors ) )( context, 1, &mark );
+	}
+
+	/* CCsgoCrosshairTileRenderer vtable[ 0 ] ( client 0x1213f30, 1.42.0.1 ), recording thread, same arguments as callback_t::render. its layer comes
+	   from CRenderingPipelineCsgo::AddLayersToView = the crosshair is in the picture long before the hud point */
+	using crosshair_fn = void( __fastcall* )( void*, void*, void*, void* );
+	crosshair_fn o_crosshair = nullptr;
+
+	void __fastcall hk_crosshair( void* self, void* view, void* context, void* layer )
+	{
+		if ( context && !g_stop && g_hook.load( ) == 1 && n_reflections::wanted( ) && n_fx::in_game( ) )
+			if ( ID3D11RenderTargetView* const rtv = bound_target( context ) ) {
+				const int index = k_targets + static_cast< int >( g_next_crosshair.fetch_add( 1 ) % k_targets );
+				put_target( index, rtv );
+				record_mark( context, index );
+			}
+		o_crosshair( self, view, context, layer );
+	}
+
 	struct callback_t {
 		/* 0 = draw this frame, 1 = skip, 2 = engine drops us from its list */
 		virtual int status( )
@@ -111,30 +165,9 @@ namespace
 		/* recording thread */
 		virtual void render( void*, void* context, void* )
 		{
-			static std::atomic< void* > s_good{ nullptr };
-			static std::atomic< int > s_offset{ 0 };
-			static std::atomic< bool > s_logged{ false };
-
-			void* const scissors = slot( context, k_slot_context_scissors );
-			if ( scissors != s_good.load( ) ) {
-				const auto* const code = static_cast< const std::uint8_t* >( slot( context, k_slot_context_target ) ) + k_target_code;
-				if ( std::memcmp( scissors, k_scissor_bytes, sizeof( k_scissor_bytes ) ) != 0 || std::memcmp( code, k_target_bytes, sizeof( k_target_bytes ) ) != 0 ) {
-					if ( !s_logged.exchange( true ) )
-						MESSAGE_ERROR( "[f_screen] hud point: render context slots changed ( %p ), motion blur off", scissors );
-					return;
-				}
-				int offset = 0;
-				std::memcpy( &offset, code + sizeof( k_target_bytes ), sizeof( offset ) );
-				s_offset = offset;
-				s_good   = scissors;
-			}
-
-			auto* const rtv = *reinterpret_cast< ID3D11RenderTargetView** >( static_cast< std::uint8_t* >( context ) + s_offset.load( ) );
-			if ( !rtv ) {
-				++g_no_target;
+			ID3D11RenderTargetView* const rtv = bound_target( context );
+			if ( !rtv )
 				return;
-			}
-			rtv->AddRef( );
 			const int index = static_cast< int >( g_next.fetch_add( 1 ) % k_targets );
 			const auto* const matrix = Math::ViewMatrix( );
 			if ( matrix )
@@ -143,8 +176,7 @@ namespace
 			g_scope[ index ]        = n_vp_sky::take_scope( );
 			put_target( index, rtv ); /* publishes the matrix + scope above */
 
-			rect_t mark{ k_mark_x, k_mark_y - index, k_mark_w, k_mark_h };
-			reinterpret_cast< void( __fastcall* )( void*, int, rect_t* ) >( scissors )( context, 1, &mark );
+			record_mark( context, index );
 			++g_recorded;
 		}
 	} g_callback;
@@ -156,6 +188,13 @@ namespace
 			return;
 
 		std::lock_guard lock( n_fx::g_lock );
+		if ( slot >= k_targets ) {
+			if ( n_fx::g_dead || g_done || context != n_fx::context( ) )
+				rtv->Release( );
+			else
+				n_reflections::before_crosshair( context, rtv );
+			return;
+		}
 		++g_seen;
 		if ( n_fx::g_dead || g_done || context != n_fx::context( ) ) {
 			rtv->Release( );
@@ -174,9 +213,13 @@ namespace
 
 		n_fx::gpu_mark( "scene" );
 		n_scene_depth::own( true );
+		n_reflections::find_crosshair( frame );
+		/* smoke, flash white and sniper lens are in the picture, depth has none of them: depth passes run under them */
+		const n_vp_sky::scope_t& scope = g_scope[ slot ];
+		n_scene_cover::open( frame, scope, false );
 		/* live sky first: the back of the scene, every later pass takes it along */
 		if ( n_vp_sky::wanted( ) )
-			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr, g_scope[ slot ] );
+			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr, scope );
 		n_fx::gpu_mark( "live sky" );
 		/* everything below rebuilds world points from depth */
 		if ( g_view_proj_ok[ slot ] ) {
@@ -184,20 +227,43 @@ namespace
 			n_scene_depth::range( low, high );
 			n_motion_blur_math::fold_depth_range( g_view_proj[ slot ], low, high );
 		}
+		const float( *const view_proj )[ 4 ] = g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr;
+		const auto reflections = [ & ] {
+			if ( n_reflections::wanted( ) )
+				n_reflections::run( frame, view_proj, scope );
+			n_fx::gpu_mark( "reflections" );
+		};
+		/* live sky + reflections know the lens, the others get a picture and depth they need not know it for */
+		const bool lens = scope.m_on && ( n_ambient_occlusion::wanted( ) || n_depth_fx::wanted( ) );
+		if ( lens ) {
+			reflections( );
+			n_scene_cover::close( frame );
+			n_scene_cover::bend_depth( frame, scope );
+			n_scene_cover::open( frame, scope, true );
+		}
+		n_depth_fx::run( frame, view_proj, n_depth_fx::e_pass::view );
+		n_fx::gpu_mark( "depth view" );
 		/* reflections + ao: part of the scene, blur takes them along */
-		if ( n_reflections::wanted( ) )
-			n_reflections::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
-		n_fx::gpu_mark( "reflections" );
+		if ( !lens )
+			reflections( );
 		if ( n_ambient_occlusion::wanted( ) )
-			n_ambient_occlusion::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+			n_ambient_occlusion::run( frame, view_proj );
 		n_fx::gpu_mark( "ao" );
-		n_motion_blur::set_view_proj( g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+		/* fog before distort: it bends with the picture its depth belongs to */
+		n_depth_fx::run( frame, view_proj, n_depth_fx::e_pass::fog );
+		n_fx::gpu_mark( "adaptive fog" );
+		n_depth_fx::run( frame, view_proj, n_depth_fx::e_pass::warp );
+		n_fx::gpu_mark( "depth distort" );
+		n_scene_cover::close( frame );
+		n_scene_cover::unbend_depth( );
+		n_fx::gpu_mark( "cover" );
+		n_motion_blur::set_view_proj( view_proj );
 		if ( n_motion_blur::wanted( ) && n_motion_blur::run( frame ) )
 			++g_drawn;
 		n_fx::gpu_mark( "motion blur" );
 		/* after the blur: lines stay sharp, blur history never sees them */
 		if ( n_blind_wire::wanted( ) )
-			n_blind_wire::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+			n_blind_wire::run( frame, view_proj );
 		n_scene_depth::own( false );
 		n_fx::gpu_mark( "blind wire" );
 		/* lens rain after the blur: drops stay sharp */
@@ -228,6 +294,13 @@ namespace
 	}
 }
 
+void n_hud_point::setup( )
+{
+	HooksManager::CreateHook( "CrosshairTileRender", "client.dll",
+	                          "4C 89 4C 24 ? 4C 89 44 24 ? 48 89 4C 24 ? 55 56 41 55 48 8D 6C 24 ? 48 81 EC ? ? ? ? 83 79 10 00", false, &o_crosshair,
+	                          reinterpret_cast< void* >( hk_crosshair ) );
+}
+
 bool n_hud_point::flipped( ) { return g_flipped; }
 
 void n_hud_point::on_present( )
@@ -237,7 +310,7 @@ void n_hud_point::on_present( )
 	if ( !armed( ) || !n_fx::in_game( ) )
 		return;
 
-	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_blind_wire::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
+	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_depth_fx::wanted( ) || n_blind_wire::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
 		n_scene_depth::on_present( g_desc.Width, g_desc.Height );
 
 	if ( !g_hook.load( ) ) {
@@ -308,6 +381,6 @@ void n_hud_point::shutdown( )
 		Sleep( 5 );
 	}
 
-	for ( int i = 0; i < k_targets; ++i )
+	for ( int i = 0; i < k_targets * 2; ++i )
 		put_target( i, nullptr );
 }

@@ -321,49 +321,37 @@ namespace
 		}
 	}
 
-	/* ---- ragdoll gravity: botox CCSRagdoll m_vecForce proxy -> C_CSPlayerPawn m_vRagdollDamageForce on the death frame ---- */
+	/* ---- ragdoll gravity: botox CCSRagdoll m_vecForce proxy -> the pawn's ragdoll builder ( client 0x180c6c2c0 ). it runs inside the network
+	   update, so writing m_vRagdollDamageForce from a frame stage is too late ---- */
 
-	bool g_was_alive[ 65 ]{ };
+	using fn_build_ragdoll_t = void( __fastcall* )( C_CSPlayerPawn*, int, Vector3D*, const char*, bool );
+	fn_build_ragdoll_t o_build_ragdoll = nullptr;
 
-	void ragdoll_frame( )
+	void __fastcall hk_build_ragdoll( C_CSPlayerPawn* pawn, int bone, Vector3D* force, const char* weapon, bool headshot )
 	{
-		static const std::uint32_t force_offset = SchemaManager::GetOffset( "C_CSPlayerPawn", "m_vRagdollDamageForce" );
-		const int mode                          = GET_VARIABLE( g_variables.m_ragdoll_gravity, int );
-		C_CSPlayerPawn* local                   = n_materials::local_pawn( );
-		if ( !force_offset || mode <= 0 || !local || !EntitySystem::pEntitySystem ) {
-			std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false );
-			return;
-		}
+		const int mode        = g_ctx.m_unloading ? 0 : GET_VARIABLE( g_variables.m_ragdoll_gravity, int );
+		C_CSPlayerPawn* local = mode > 0 && pawn && force ? n_materials::local_pawn( ) : nullptr;
+		const float length    = local ? std::hypot( force->x, force->y, force->z ) : 0.f;
+		if ( !local || pawn == local || pawn->GetTeamNum( ) == local->GetTeamNum( ) || ( mode == 1 && length < 1.f ) )
+			return o_build_ragdoll( pawn, bone, force, weapon, headshot );
 
 		const float strength = std::clamp( GET_VARIABLE( g_variables.m_ragdoll_gravity_strength, float ), 0.1f, 5.f );
-		const int local_team = local->GetTeamNum( );
-
-		for ( int index = 1; index <= 64; index++ ) {
-			auto* controller = reinterpret_cast< CCSPlayerController* >( EntitySystem::GetEntityByIndex( index ) );
-			C_BaseEntity* pawn = controller ? EntitySystem::GetEntityByHandle( controller->GetPawnHandle( ) ) : nullptr;
-			if ( !pawn || pawn == local || !pawn->IsEntityPlayer( ) ) {
-				g_was_alive[ index ] = false;
-				continue;
-			}
-
-			const bool alive = pawn->GetHealth( ) > 0;
-			if ( g_was_alive[ index ] && !alive && pawn->GetTeamNum( ) != local_team ) {
-				auto* force        = reinterpret_cast< Vector3D* >( reinterpret_cast< std::uintptr_t >( pawn ) + force_offset );
-				const Vector3D was = *force;
-				if ( mode == 1 ) {
-					force->x *= 60.f * strength;
-					force->y *= 60.f * strength;
-					force->z = ( std::max )( force->z * 2.f, std::hypot( force->x, force->y ) * 0.25f );
-				} else {
-					force->x *= 0.1f;
-					force->y *= 0.1f;
-					force->z = 250000.f * strength;
-				}
-				MESSAGE_INFO( "[f_materials] ragdoll force idx %d mode %d %.0f %.0f %.0f -> %.0f %.0f %.0f", index, mode, was.x, was.y, was.z, force->x,
-				              force->y, force->z );
-			}
-			g_was_alive[ index ] = alive;
+		Vector3D pushed      = *force;
+		if ( mode == 1 ) {
+			/* cs2 damage force is ~15x csgo's ( 36000 vs 2400 ): csgo's x60 result, not its factor */
+			const float scale = 150000.f * strength / length;
+			pushed.x *= scale;
+			pushed.y *= scale;
+			pushed.z = ( std::max )( force->z * 2.f, std::hypot( pushed.x, pushed.y ) * 0.25f );
+		} else {
+			pushed.x *= 0.1f;
+			pushed.y *= 0.1f;
+			pushed.z = 250000.f * strength;
 		}
+		MESSAGE_INFO( "[f_materials] ragdoll force mode %d %.0f %.0f %.0f ( %s ) -> %.0f %.0f %.0f", mode, force->x, force->y, force->z,
+		              weapon ? weapon : "", pushed.x, pushed.y, pushed.z );
+		/* with a weapon name the game swaps the length for a fixed one per weapon ( 0x180c5ead0 ); empty = force used as is */
+		o_build_ragdoll( pawn, bone, &pushed, "", headshot );
 	}
 
 	/* ---- footstep fx ( botox k_footstep_particles, cs2 vpcf of the same effect ) ---- */
@@ -736,6 +724,9 @@ void f_materials::setup( )
 	HooksManager::CreateHook( "ShouldDrawCrosshair", "client.dll",
 	                          "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ? ? ? ? 48 85 C0 0F 84 ? ? ? ? 48 8B 05 ? ? ? ? 80 78 58 00", false,
 	                          &o_should_draw, reinterpret_cast< void* >( hk_should_draw ) );
+	HooksManager::CreateHook( "BuildRagdoll", "client.dll",
+	                          "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 83 B9 ? ? ? ? 00 49 8B E9 49 8B F8 8B F2 48 8B D9 0F 85", false,
+	                          &o_build_ragdoll, reinterpret_cast< void* >( hk_build_ragdoll ) );
 	n_materials::textures_setup( );
 	n_materials::sheen_setup( );
 	n_shot_ghost::setup( );
@@ -764,10 +755,9 @@ void f_materials::on_frame_stage( const int stage )
 		return;
 	}
 
-	/* every stage: a death is caught before the stage that builds the ragdoll; the rest once a frame ( stage 7, like f_world fog ) */
-	ragdoll_frame( );
 	if ( stage == 6 )
 		n_shot_ghost::objects( );
+	/* the rest once a frame ( like f_world fog ) */
 	if ( stage != 7 )
 		return;
 
@@ -802,13 +792,12 @@ void f_materials::on_event( void* event, const char* name )
 		n_shot_ghost::on_hurt( event );
 }
 
-void f_materials::on_level_init( const char* ) { std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false ); }
+void f_materials::on_level_init( const char* ) { }
 
 void f_materials::on_level_shutdown( )
 {
 	n_shot_ghost::reset( );
 	g_smokes.clear( );
-	std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false );
 	n_materials::textures_level_shutdown( );
 	g_loaded.clear( );
 	g_precached.clear( );

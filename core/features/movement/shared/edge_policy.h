@@ -96,6 +96,8 @@ namespace EdgePolicy
 		bool Head = false;                   // head surf: catches / holds nearer the face than head_policy::GAP_FLOOR lose
 		EvaluateAtFn NextAt = nullptr;       // set (head surf): the next command's move from another start; a level edge the next
 		                                     // command passes is approached at a gap from which that command catches
+		EvaluateAtFn RestAt = nullptr;       // set with a range (risebug): the server's z rest is Remainder + RestLow .. RestHigh. A catch that
+		double RestLow = 0.0, RestHigh = 0.0; // ends elsewhere for some of it, or leaves the next command's z rounding open, costs
 		std::vector<Rail> Rails;            // those that go up the Along way, by Inside
 	};
 

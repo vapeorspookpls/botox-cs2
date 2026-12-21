@@ -206,6 +206,264 @@ void n_menu::impl_t::tab_visuals( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+
+			ImGui::Checkbox( "emphasize", &GET_VARIABLE( g_variables.m_emphasize, bool ) );
+			if ( GET_VARIABLE( g_variables.m_emphasize, bool ) ) {
+				ImGui::OptionPopup(
+					"emphasize settings",
+					[ & ]( ) {
+						ImGui::SliderFloat( "focus depth##emphasize", &GET_VARIABLE( g_variables.m_emphasize_focus_depth, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "focus range##emphasize", &GET_VARIABLE( g_variables.m_emphasize_focus_range, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "focus edge##emphasize", &GET_VARIABLE( g_variables.m_emphasize_focus_edge, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+
+						ImGui::Checkbox( "spherical##emphasize", &GET_VARIABLE( g_variables.m_emphasize_spherical, bool ) );
+						if ( GET_VARIABLE( g_variables.m_emphasize_spherical, bool ) ) {
+							ImGui::SliderInt( "sphere fov##emphasize", &GET_VARIABLE( g_variables.m_emphasize_sphere_fov, int ), 1, 180, "%d deg",
+							                  ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "focus x##emphasize", &GET_VARIABLE( g_variables.m_emphasize_sphere_x, float ), 0.f, 1.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "focus y##emphasize", &GET_VARIABLE( g_variables.m_emphasize_sphere_y, float ), 0.f, 1.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+						}
+
+						ImGui::ColorEdit4( "blend color##emphasize", &GET_VARIABLE( g_variables.m_emphasize_blend_color, c_color ),
+						                   color_picker_no_alpha_flags );
+						ImGui::SliderFloat( "blend factor##emphasize", &GET_VARIABLE( g_variables.m_emphasize_blend_factor, float ), 0.f, 1.f,
+						                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "effect factor##emphasize", &GET_VARIABLE( g_variables.m_emphasize_effect_factor, float ), 0.f, 1.f,
+						                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Checkbox( "include viewmodel##emphasize", &GET_VARIABLE( g_variables.m_emphasize_viewmodel, bool ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "show depth", &GET_VARIABLE( g_variables.m_show_depth, bool ) );
+			if ( GET_VARIABLE( g_variables.m_show_depth, bool ) ) {
+				ImGui::OptionPopup(
+					"show depth settings",
+					[ & ]( ) {
+						ImGui::Combo( "present type##show depth", &GET_VARIABLE( g_variables.m_show_depth_present_type, int ),
+						              "depth map\0" "normal map\0" "show both\0" );
+						ImGui::Checkbox( "blend into image##show depth", &GET_VARIABLE( g_variables.m_show_depth_blend, bool ) );
+
+						ImGui::Checkbox( "live preview##show depth", &GET_VARIABLE( g_variables.m_show_depth_live_preview, bool ) );
+						if ( GET_VARIABLE( g_variables.m_show_depth_live_preview, bool ) ) {
+							ImGui::Checkbox( "upside down##show depth", &GET_VARIABLE( g_variables.m_show_depth_upside_down, bool ) );
+							ImGui::Checkbox( "reversed##show depth", &GET_VARIABLE( g_variables.m_show_depth_reversed, bool ) );
+							ImGui::Checkbox( "logarithmic##show depth", &GET_VARIABLE( g_variables.m_show_depth_logarithmic, bool ) );
+							ImGui::SliderFloat( "scale x##show depth", &GET_VARIABLE( g_variables.m_show_depth_scale_x, float ), 0.f, 2.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "scale y##show depth", &GET_VARIABLE( g_variables.m_show_depth_scale_y, float ), 0.f, 2.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+
+							const ImVec2 screen = ImVec2( g_ctx.m_width, g_ctx.m_height );
+							ImGui::SliderInt( "offset x##show depth", &GET_VARIABLE( g_variables.m_show_depth_offset_x, int ),
+							                  -static_cast< int >( screen.x ), static_cast< int >( screen.x ), "%d px" );
+							ImGui::SliderInt( "offset y##show depth", &GET_VARIABLE( g_variables.m_show_depth_offset_y, int ),
+							                  -static_cast< int >( screen.y ), static_cast< int >( screen.y ), "%d px" );
+
+							ImGui::SliderFloat( "far plane##show depth", &GET_VARIABLE( g_variables.m_show_depth_far_plane, float ), 0.f, 1000.f,
+							                    "%.1f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "multiplier##show depth", &GET_VARIABLE( g_variables.m_show_depth_multiplier, float ), 0.f, 1000.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+						}
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog, bool ) );
+			if ( GET_VARIABLE( g_variables.m_adaptive_fog, bool ) ) {
+				ImGui::OptionPopup(
+					"adaptive fog settings",
+					[ & ]( ) {
+						ImGui::ColorEdit4( "fog color##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_color, c_color ),
+						                   color_picker_no_alpha_flags );
+						ImGui::SliderFloat( "max fog##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_max, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "fog curve##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_curve, float ), 0.f, 175.f, "%.2f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "fog start##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_start, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Checkbox( "include viewmodel##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_viewmodel, bool ) );
+
+						ImGui::Label( "bloom" );
+						ImGui::SliderFloat( "threshold##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_bloom_threshold, float ), 0.f, 50.f,
+						                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "power##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_bloom_power, float ), 0.f, 100.f, "%.1f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "width##adaptive fog", &GET_VARIABLE( g_variables.m_adaptive_fog_bloom_width, float ), 0.f, 1.f, "%.3f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "depth distort", &GET_VARIABLE( g_variables.m_depth_distort, bool ) );
+			if ( GET_VARIABLE( g_variables.m_depth_distort, bool ) ) {
+				ImGui::OptionPopup(
+					"depth distort settings",
+					[ & ]( ) {
+						int& effect = GET_VARIABLE( g_variables.m_depth_distort_effect, int );
+						ImGui::Combo( "effect##depth distort", &effect,
+						              "bulge / pinch\0" "swirl\0" "spliced radials\0" "zigzag\0" "ripple\0" "wave\0" "drunk\0" "tiny planet\0"
+						              "slit scan\0" "radial slit scan\0" );
+						const bool radial = effect <= 4;
+
+						int& animate = GET_VARIABLE( g_variables.m_depth_distort_animate, int );
+						constexpr const char* k_animate[] = { "no\0" "yes\0", "no\0" "amplitude\0" "phase\0", "no\0" "amplitude\0" "phase\0" "angle\0" };
+						const int anim_kind = ( effect == 3 || effect == 4 ) ? 1 : ( effect == 5 ? 2 : 0 );
+						if ( effect != 6 && effect != 7 ) {
+							if ( animate < 0 || animate > anim_kind + 1 )
+								animate = 0;
+							ImGui::Combo( "animate##depth distort", &animate, k_animate[ anim_kind ] );
+							if ( animate )
+								ImGui::SliderFloat( "animation speed##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_anim_speed, float ), 0.05f,
+								                    10.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						}
+
+						ImGui::Label( "properties" );
+
+						switch ( effect ) {
+						case 0:
+							ImGui::SliderFloat( "magnitude##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_magnitude, float ), -1.f, 1.f, "%.2f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 1:
+						case 2:
+							ImGui::SliderFloat( "angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_angle, float ), -1800.f, 1800.f,
+							                    "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "inner radius##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_inner_radius, float ), 0.f, 1.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							if ( effect == 1 )
+								ImGui::Checkbox( "inverse angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_inverse, bool ) );
+							else
+								ImGui::SliderInt( "splices##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_splices, int ), 1, 50, "%d",
+								                  ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 3:
+						case 4:
+							ImGui::SliderFloat( "angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_angle, float ), -999.f, 999.f, "%.0f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "period##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_period, float ), 0.1f, 10.f, "%.2f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "amplitude##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_amplitude, float ), -10.f, 10.f,
+							                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "phase##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_phase, float ), -5.f, 5.f, "%.2f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 5:
+							ImGui::Combo( "wave type##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_wave_type, int ), "x/x\0" "x/y\0" );
+							ImGui::SliderFloat( "angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_wave_angle, float ), -360.f, 360.f,
+							                    "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "period##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_wave_period, float ), 0.1f, 10.f,
+							                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "amplitude##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_wave_amplitude, float ), -1.f, 1.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "phase##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_phase, float ), -5.f, 5.f, "%.2f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 6:
+							ImGui::SliderFloat( "strength x##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_drunk_strength_x, float ), 0.f,
+							                    100.f, "%.1f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "strength y##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_drunk_strength_y, float ), 0.f,
+							                    100.f, "%.1f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "speed##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_drunk_speed, float ), 0.f, 10.f, "%.1f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "bending angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_drunk_angle, float ), -1800.f,
+							                    1800.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "bending speed##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_drunk_angle_speed, float ), 0.f,
+							                    10.f, "%.1f", ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 7:
+							ImGui::SliderFloat( "scale##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_scale, float ), 0.f, 10.f, "%.2f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "rotation x##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_rot_x, float ), 0.f, 1.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "rotation y##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_rot_y, float ), 0.f, 1.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "rotation z##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_rot_z, float ), 0.f, 360.f,
+							                    "%.1f deg", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "offset x##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_offset_x, float ), -0.5f, 0.5f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "offset y##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_offset_y, float ), -0.5f, 0.5f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "seam blending##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_planet_seam, float ), 0.5f, 1.f,
+							                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 8:
+							ImGui::Combo( "direction##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_slit_direction, int ),
+							              "left\0" "right\0" "up\0" "down\0" );
+							if ( !animate )
+								ImGui::SliderFloat( "position##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_slit_position, float ), 0.f, 1.f,
+								                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "scan speed##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_slit_speed, float ), 0.f, 3.f,
+							                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+							break;
+						case 9:
+							if ( !animate )
+								ImGui::SliderFloat( "position##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_slit_position, float ), 0.f, 1.f,
+								                    "%.3f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::ColorEdit4( "border color##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_border_color, c_color ) );
+							break;
+						default:
+							break;
+						}
+
+						if ( radial || effect == 9 ) {
+							ImGui::SliderFloat( "center x##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_center_x, float ), 0.f, 1.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "center y##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_center_y, float ), 0.f, 1.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+						}
+
+						if ( radial ) {
+							ImGui::SliderFloat( "radius##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_radius, float ), 0.f, 1.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "tension##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_tension, float ), 0.f, 10.f, "%.3f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "aspect ratio##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_aspect, float ), -100.f, 100.f,
+							                    "%.1f", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "aspect angle##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_aspect_angle, float ), -180.f,
+							                    180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::Checkbox( "use offset coordinates##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_use_offset, bool ) );
+							if ( GET_VARIABLE( g_variables.m_depth_distort_use_offset, bool ) ) {
+								ImGui::SliderFloat( "offset x##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_offset_x, float ), 0.f, 1.f, "%.3f",
+								                    ImGuiSliderFlags_AlwaysClamp );
+								ImGui::SliderFloat( "offset y##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_offset_y, float ), 0.f, 1.f, "%.3f",
+								                    ImGuiSliderFlags_AlwaysClamp );
+							}
+						}
+
+						ImGui::Label( "blending" );
+						ImGui::Combo( "blending mode##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_blend, int ),
+						              "normal\0" "darken\0" "  multiply\0" "  color burn\0" "  linear burn\0" "lighten\0" "  screen\0"
+						              "  color dodge\0" "  linear dodge\0" "  addition\0" "  glow\0" "overlay\0" "  soft light\0"
+						              "  hard light\0" "  vivid light\0" "  linear light\0" "  pin light\0" "  hard mix\0" "difference\0"
+						              "  exclusion\0" "subtract\0" "  divide\0" "  divide (alternative)\0" "  divide (photoshop)\0"
+						              "  reflect\0" "  grain extract\0" "  grain merge\0" "hue\0" "  saturation\0" "  color\0"
+						              "  luminosity\0" );
+						ImGui::SliderFloat( "opacity##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_opacity, float ), 0.f, 1.f, "%.2f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+
+						ImGui::Label( "depth" );
+						ImGui::Combo( "depth side##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_depth_mode, int ),
+						              "background\0" "foreground\0" "both sides\0" );
+						ImGui::SliderFloat( "distance##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_depth_distance, float ), 0.f, 4000.f,
+						                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "range##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_depth_range, float ), 0.f, 2000.f,
+						                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "ramp##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_depth_ramp, float ), 1.f, 4000.f,
+						                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						if ( effect <= 7 ) {
+							ImGui::Checkbox( "fade transition##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_fade, bool ) );
+							ImGui::Checkbox( "protect edges##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_protect, bool ) );
+						}
+						ImGui::Checkbox( "include viewmodel##depth distort", &GET_VARIABLE( g_variables.m_depth_distort_viewmodel, bool ) );
+					},
+					ImVec2( 230.f, -1.f ) );
+			}
 		}
 		menu_group_end( );
 
@@ -938,6 +1196,20 @@ void n_menu::impl_t::tab_visuals( )
 						                    "%.1f px" );
 						ImGui::SliderFloat( "blue y##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_blue_y, float ), -32.f, 32.f,
 						                    "%.1f px" );
+
+						ImGui::Checkbox( "depth based##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_depth, bool ) );
+						if ( GET_VARIABLE( g_variables.m_channel_shift_depth, bool ) ) {
+							ImGui::Combo( "depth side##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_depth_mode, int ),
+							              "background\0" "foreground\0" "both sides\0" );
+							ImGui::SliderFloat( "distance##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_depth_distance, float ), 0.f, 4000.f,
+							                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "range##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_depth_range, float ), 0.f, 2000.f,
+							                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+							ImGui::SliderFloat( "ramp##channel shift", &GET_VARIABLE( g_variables.m_channel_shift_depth_ramp, float ), 1.f, 4000.f,
+							                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+							// same pass as depth distort: one switch for both
+							ImGui::Checkbox( "include viewmodel##channel shift", &GET_VARIABLE( g_variables.m_depth_distort_viewmodel, bool ) );
+						}
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

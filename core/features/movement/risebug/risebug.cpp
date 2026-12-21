@@ -3,6 +3,7 @@
 #include "../shared/edge_policy.h"
 #include "../shared/air_model.h"
 #include "../../prediction/air_probe.h"
+#include "../../prediction/prediction.h"
 #include "../../../config/variables.h"
 #include "../air_stuck/air_stuck.h"
 
@@ -880,6 +881,23 @@ namespace
 		return true;
 	}
 
+	// the move from another start (another z rest)
+	bool EvaluateMoveAt(void* pContext, const EdgePolicy::Move& move, const EdgePolicy::Outcome& start, EdgePolicy::Outcome& out)
+	{
+		EdgeRun& run = *static_cast<EdgeRun*>(pContext);
+		if (!run.pCall || ElapsedMs(*run.pSearch) >= run.Until)
+			return false;
+
+		const MovePlan plan = PlanOf(*run.pSearch, move);
+		const float origin[3] = { start.Origin.x, start.Origin.y, start.Origin.z }, velocity[3] = { start.Velocity.x, start.Velocity.y, start.Velocity.z };
+		AirProbe::Result result;
+		run.pCall->RunFrom(origin, velocity, static_cast<float>(start.Remainder), plan.Yaw, plan.Left, result);
+		out.Origin = EdgePolicy::Vec{ result.Origin[0], result.Origin[1], result.Origin[2] };
+		out.Velocity = EdgePolicy::Vec{ result.Velocity[0], result.Velocity[1], result.Velocity[2] };
+		out.Remainder = result.Remainder;
+		return true;
+	}
+
 	// for the policy's look at the command after this one
 	EdgePolicy::Met TraceEdge(void* pContext, const EdgePolicy::Vec& start, const EdgePolicy::Vec& end, EdgePolicy::Vec& normal, float& fraction)
 	{
@@ -1059,6 +1077,16 @@ namespace
 		in.MaxTries = EDGE_TRIES;
 		in.Trace = TraceEdge;
 		in.KeepSpeed = 0.3;
+		float restLow, restHigh;
+		if (Prediction::RestDoubt(search.Command->CommandNumber, restLow, restHigh))
+		{
+			constexpr double MOST = 1.0 / 128.0;
+			in.RestAt = EvaluateMoveAt;
+			in.RestLow = (std::max)(static_cast<double>(restLow), -MOST - in.Remainder);
+			in.RestHigh = (std::min)(static_cast<double>(restHigh), MOST - in.Remainder);
+			if (in.RestLow > in.RestHigh)
+				in.RestAt = nullptr;
+		}
 
 		const bool ducked = search.Maxs.z < 63.f;
 		std::vector<const WallEdges::Edge*> edges;
@@ -1457,6 +1485,9 @@ namespace MovementInternal
 	{
 		RiseBugActive = false;
 		State.Active = false;
+		// a cmd's first pass (a reconnect starts the numbers over)
+		if (!State.Rechecking)
+			State.SentCommand = 0;
 
 		if (pCommand && Variables::Misc::RiseBug)
 			ScanEdges(pCommand);
@@ -1930,11 +1961,38 @@ namespace MovementInternal
 			return false;
 
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
-		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
+
+		// A later pass carries the mouse and keys moved since the first, and the pawn is part way into the tick: a new trial starts from
+		// the wrong place. The first pass's cmd goes out again (as WriteHeadSurf)
+		const bool later = State.SentCommand == pCommand->CommandNumber;
+		constexpr uint64_t FIRST = IN_JUMP | IN_SPRINT;
+		if (later)
+		{
+			if (pBase->ViewAngles)
+			{
+				*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(pBase->ViewAngles) + 0x10) |= 3;
+				pBase->ViewAngles->Angle.x = State.SentView.x;
+				pBase->ViewAngles->Angle.y = State.SentView.y;
+			}
+			pCommand->ButtonState.Value = (pCommand->ButtonState.Value & ~FIRST) | (State.SentButtons[0] & FIRST);
+			pCommand->ButtonState.ValueChanged = (pCommand->ButtonState.ValueChanged & ~FIRST) | (State.SentButtons[1] & FIRST);
+			pCommand->ButtonState.ValueScroll = (pCommand->ButtonState.ValueScroll & ~FIRST) | (State.SentButtons[2] & FIRST);
+		}
+		else
+		{
+			State.SentCommand = pCommand->CommandNumber;
+			State.SentView = pBase->ViewAngles ? pBase->ViewAngles->Angle : Vector3D(Pre.ViewAngles.x, State.ViewYaw, 0.f);
+			State.SentButtons[0] = pCommand->ButtonState.Value;
+			State.SentButtons[1] = pCommand->ButtonState.ValueChanged;
+			State.SentButtons[2] = pCommand->ButtonState.ValueScroll;
+		}
+		const float viewYaw = later ? State.SentView.y : pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
 		ApplyMove(pCommand, State.StartForward, State.StartLeft, viewYaw, State.Move, State.Cut, SILENT);
 		DropEmptySteps(pCommand);
 		SyncButtons(pCommand);
 		MoveRebuiltCommand = pCommand->CommandNumber;
+		if (later)
+			return true;
 
 		// On an edge the last bits of the yaw decide. The view turned since the search, or the cmd got other steps: run what goes
 		// out once more, and search with exactly this cmd when it no longer does the same.

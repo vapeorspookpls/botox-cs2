@@ -51,20 +51,31 @@ namespace MovementInternal
 				viewAngles = *pViewAngles;
 		}
 
-		// decided on the cmd's first pass: a later pass may read our own -1 back
+		// decided on the cmd's first pass: a later pass may read our own keys back, or a ladder normal moved mid tick
 		static uint32_t latchCommand = 0;
 		static bool goingUp = false;
+		static float ladderYaw = 0.f; // straight into the ladder, wherever you look
 		if (latchCommand != pCommand->CommandNumber)
 		{
 			latchCommand = pCommand->CommandNumber;
-			goingUp = std::fabsf(forwardMove) > 0.01f ? forwardMove > 0.f : viewAngles.x < 0.f;
+
+			const Vector3D normal = LadderNormal();
+			ladderYaw = std::hypot(normal.x, normal.y) > 0.01f ? std::atan2(-normal.y, -normal.x) * RAD_TO_DEG : viewAngles.y;
+
+			// keys into the ladder climb, keys away from it go down, as without this; along it W / S or the pitch says
+			const float into = std::cos((viewAngles.y - ladderYaw) * DEG_TO_RAD + std::atan2(sideMove, forwardMove));
+			if (std::fabsf(into) > 0.5f)
+				goingUp = into > 0.f;
+			else
+				goingUp = std::fabsf(forwardMove) > 0.01f ? forwardMove > 0.f : viewAngles.x < 0.f;
 		}
 
-		const Vector3D modified(89.f, NormalizeYaw(viewAngles.y + (goingUp ? -90.f : 90.f)), 0.f);
+		// looking down with the ladder on the left: back + left both climb, forward + right both go down, nothing sideways
+		const Vector3D modified(89.f, NormalizeYaw(ladderYaw - 90.f), 0.f);
 
-		FeatureMove(pCommand, -1.f, goingUp ? 1.f : -1.f, false);
+		FeatureMove(pCommand, goingUp ? -1.f : 1.f, goingUp ? 1.f : -1.f, false);
 
-		const uint64_t keys = IN_BACK | (goingUp ? IN_MOVELEFT : IN_MOVERIGHT);
+		const uint64_t keys = goingUp ? (IN_BACK | IN_MOVELEFT) : (IN_FORWARD | IN_MOVERIGHT);
 		WriteHeld(pCommand, MOVE_KEYS & ~keys, false, false);
 		WriteHeld(pCommand, keys, true, false);
 
@@ -76,6 +87,6 @@ namespace MovementInternal
 
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 1000))
-			MESSAGE_INFO("[ladder] fast ladder: cmd %u %s, view yaw %.1f -> cmd angles %.1f/%.1f", pCommand->CommandNumber, goingUp ? "up" : "down", viewAngles.y, modified.x, modified.y);
+			MESSAGE_INFO("[ladder] fast ladder: cmd %u %s, view yaw %.1f, ladder yaw %.1f -> cmd angles %.1f/%.1f", pCommand->CommandNumber, goingUp ? "up" : "down", viewAngles.y, ladderYaw, modified.x, modified.y);
 	}
 }

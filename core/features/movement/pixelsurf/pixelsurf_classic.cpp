@@ -61,6 +61,7 @@ namespace
 	struct PixelState
 	{
 		bool Locked = false;
+		bool Far = false;
 		float ViewYaw = 0.f;
 		bool HitLogged = false;
 		int Slips = 0;
@@ -187,6 +188,8 @@ namespace
 		int Used = 0;
 		int Limit = OWN_TRACES;
 		bool OutOfTraces = false;
+		bool Far = false;       // over 8 u off: only the fly-in may use it
+		float MaxGap = 8.f;
 
 		// the ledge
 		bool Found = false;
@@ -372,7 +375,7 @@ namespace
 				std::fabs((point.x - search.SkipPoint.x) * nx + (point.y - search.SkipPoint.y) * ny) < 0.1f)
 				break;
 			const float gap = search.GapOf(search.Origin, nx, ny, point);
-			if (std::fabs(gap) <= 8.f)
+			if (std::fabs(gap) <= search.MaxGap)
 			{
 				const float score = (std::max)(dz, 0.f) * 0.005f + std::fabs(gap - SKIN);
 				if (score < search.Score)
@@ -412,8 +415,9 @@ namespace
 			const float gap = search.GapOf(search.Origin, State.NormalX, State.NormalY, State.Point);
 			const float ledgeZ = StateLedgeAt(search.Origin);
 			const float dz = search.Origin.z - ledgeZ;
-			if (std::fabs(gap) <= 8.f && dz <= 128.f && dz >= -8.f)
+			if (std::fabs(gap) <= (State.Far ? 32.f : 8.f) && dz <= 128.f && dz >= -8.f)
 			{
+				search.Far = std::fabs(gap) > 8.f;
 				search.NormalX = State.NormalX;
 				search.NormalY = State.NormalY;
 				search.Point = State.Point;
@@ -481,6 +485,41 @@ namespace
 				break;
 			}
 		}
+	}
+
+	constexpr float FAR_GAP = 24.f;
+
+	// none at the hull: rings further out, for the fly-in. The nearest side
+	void FarLedge(Search& search)
+	{
+		static const float HEIGHTS[1] = { 1.f };
+		search.Limit = search.Used + 160;
+		search.MaxGap = FAR_GAP;
+		search.OutOfTraces = false;
+		for (int i = 0; i < 16; ++i)
+		{
+			const float angle = static_cast<float>(i) * 360.f * 0.0625f * 0.017453292f;
+			const float c = cosf(angle), s = sinf(angle);
+			// (behind the flight)
+			if (c * search.Velocity.x + s * search.Velocity.y < -0.4f * Length2D(search.Velocity))
+				continue;
+			float before = 18.f;
+			Floor base = FloorAt(search, search.Origin.x + c * before, search.Origin.y + s * before);
+			for (float at = 26.f; at < FAR_GAP + 24.f && TracesLeft > 24 && search.Limit - 12 > search.Used; at += 8.f)
+			{
+				const Floor floor = FloorAt(search, search.Origin.x + c * at, search.Origin.y + s * at);
+				if (Begins(floor, base))
+				{
+					const float dz = search.Origin.z - floor.Z;
+					if (dz >= 4.f && dz <= 128.f)
+						LookAtSide(search, c, s, floor.Z, dz, before, at, HEIGHTS, 1);
+					break;
+				}
+				base = floor;
+				before = at;
+			}
+		}
+		search.Far = search.Found;
 	}
 
 	// A ledge of faces a degree or two apart (nuke's roofs, the silo): the face under the hull's leading corner once the wall turns
@@ -1249,10 +1288,13 @@ namespace
 	}
 
 	// the speed off the wall that brings the hull to the gap wanted and still can be stopped there
-	float SpeedTo(float off, float brake = 0.f)
+	float SpeedTo(float off, float brake = 0.f, bool soft = false)
 	{
 		// the offset in one tick, at most 45 (lab 12-05 nuke: the old 11 + half, at most 27, came too late 41 times; 643 vs 629 of 756 caught)
 		float speed = (std::min)(std::fabs(off) * 64.f, 45.f);
+		// soft: the last tick no faster than the next can stop: 45 there ran into the wall and shook out and in for 3 ticks (lab 12-21: 716 -> 70 flips)
+		if (soft && speed > 22.f)
+			speed = (std::min)((std::max)(std::fabs(off) * 32.f, 22.f), 45.f);
 		// rising (air friction 0.25) only brake u/s a tick: no faster than still stops in the offset, else over the top and landed
 		if (brake > 0.f)
 			speed = (std::min)(speed, std::sqrt(2.25f * brake * brake + 128.f * brake * std::fabs(off)) - 1.5f * brake);
@@ -1895,6 +1937,171 @@ namespace
 		}
 	}
 
+	constexpr float FLY_GAP = 1.f;     // nearer than this the approach has it
+	constexpr float FLY_KEEP = 0.7f;   // of the speed, along the wall
+	constexpr float FLY_SLOW = 45.f;   // u/s across the approach can take over
+	constexpr int FLY_EARLY = 2;       // ticks next to the wall before the feet cross
+	constexpr int FLY_TURNS = 10;
+
+	enum class Brake { Turn, Straight, Wall };
+
+	// one tick of the fly-in: turn toward the wall, coast, brake as late as still stops, the last unit as the approach does it
+	void FlyTick(const Search& search, const Rim& edge, const AirModel::Player& p, bool turn, Brake kind, float& x, float& y, MovePlan& plan)
+	{
+		const float nx = search.NormalX, ny = search.NormalY;
+		const auto square = [&](const AirModel::Player& at, bool in, float& sx, float& sy)
+			{
+				const float s = (std::max)(Length2D(at.Velocity), 1.f);
+				sx = -at.Velocity.y / s;
+				sy = at.Velocity.x / s;
+				if ((sx * nx + sy * ny > 0.f) == in)
+				{
+					sx = -sx;
+					sy = -sy;
+				}
+			};
+		const auto slow = [&](const AirModel::Player& at) { return -(at.Velocity.x * nx + at.Velocity.y * ny) <= (std::min)(GapTo(search, edge, at.Origin) * 64.f, FLY_SLOW); };
+		const auto stops = [&](AirModel::Player at) -> bool
+			{
+				for (int k = 0; k < 12; ++k)
+				{
+					if (GapTo(search, edge, at.Origin) < 0.02f)
+						return false;
+					if (slow(at))
+						return true;
+					float sx = nx, sy = ny;
+					if (kind == Brake::Turn)
+						square(at, false, sx, sy);
+					AirModel::Free(edge.Air, at, sx, sy, 1.f);
+				}
+				return false;
+			};
+
+		x = y = 0.f;
+		plan = MovePlan{};
+		plan.Yaw = State.ViewYaw;
+		if (turn)
+			square(p, true, x, y);
+		else
+		{
+			const float gap = GapTo(search, edge, p.Origin);
+			const float away = p.Velocity.x * nx + p.Velocity.y * ny;
+			if (kind == Brake::Wall ? -away * 0.015625f < gap && -away < 30.f : slow(p) && (gap < 1.f || -away < 30.f))
+			{
+				plan = KeyFor(search, edge, p, away - SpeedTo(gap - ENTRY_GAP, 0.f, true), x, y);
+				return;
+			}
+			if (kind == Brake::Wall)
+				return;
+			AirModel::Player coast = p;
+			AirModel::Free(edge.Air, coast, 0.f, 0.f, 0.f);
+			if (stops(coast))
+				return;
+			x = nx;
+			y = ny;
+			if (kind == Brake::Turn)
+				square(p, false, x, y);
+		}
+		plan = MakePlan(x, y, State.ViewYaw, 1.f);
+	}
+
+	// Too far out for a press straight in (30 u/s at most): the flight turned toward the wall, 30 u/s square to it a tick, next to the wall
+	// FLY_EARLY ticks before the crossing (on that tick itself it only lands). Braked by turning back (keeps the speed, the fastest such plan),
+	// else straight off the wall, else by the wall where it goes on over the ledge
+	bool FlyIn(Search& search, Rim& edge, const AirModel::Player& start, int crossing, Way& way)
+	{
+		const float nx = search.NormalX, ny = search.NormalY, speed = Length2D(start.Velocity);
+		if (LegSurfVars::AssistFov <= 0.f || crossing > LegSurfVars::AssistTicks || speed < 30.f)
+			return false;
+
+		const auto wallOver = [&](const Vector3D& at) -> bool
+			{
+				const float in = GapTo(search, edge, at) + 2.f, z = TopAt(edge, at) + 4.f;
+				CGameTrace over{};
+				--TracesLeft;
+				TraceHull("pixelsurf fly wall", Vector3D(at.x, at.y, z), Vector3D(at.x - nx * in, at.y - ny * in, z), Vector3D(-16.f, -16.f, 0.f), Vector3D(16.f, 16.f, 8.f), over);
+				return ValidHit(over);
+			};
+
+		bool found = false;
+		float along = 0.f;
+		MovePlan best;
+		int bestTurns = 0, bestAt = 0;
+		const char* how = "";
+		for (int early = FLY_EARLY; early >= 1 && !found; --early)
+		{
+			for (Brake kind : { Brake::Turn, Brake::Straight, Brake::Wall })
+			{
+				if (found)
+					break;
+				for (int turns = 0; turns <= (std::min)(crossing - early, FLY_TURNS); ++turns)
+				{
+					AirModel::Player p = start;
+					MovePlan first, plan;
+					int there = -1;
+					bool over = false;
+					for (int i = 0; i <= crossing - early && !over; ++i)
+					{
+						if (GapTo(search, edge, p.Origin) < 0.1f)
+						{
+							over = kind != Brake::Wall && -(p.Velocity.x * nx + p.Velocity.y * ny) > FLY_SLOW + 1.f;
+							there = i;
+							break;
+						}
+						float x, y;
+						FlyTick(search, edge, p, i < turns, kind, x, y, plan);
+						if (i == 0)
+							first = plan;
+						AirModel::Free(edge.Air, p, x, y, x != 0.f || y != 0.f ? 1.f : 0.f);
+						const float in = SKIN - GapTo(search, edge, p.Origin);
+						if (in <= 0.f)
+							continue;
+						if (kind != Brake::Wall)
+						{
+							over = in > SKIN;
+							continue;
+						}
+						const float into = (std::min)(p.Velocity.x * nx + p.Velocity.y * ny, 0.f);
+						p.Origin.x += nx * in;
+						p.Origin.y += ny * in;
+						p.Velocity.x -= nx * into;
+						p.Velocity.y -= ny * into;
+					}
+					const float got = p.Velocity.x * edge.AlongX + p.Velocity.y * edge.AlongY;
+					if (over || there < 0 || (found && got <= along + 0.5f))
+						continue;
+					if (got < speed * FLY_KEEP || (kind == Brake::Wall && !wallOver(p.Origin)))
+						break;
+					// the ledge still there where the feet cross
+					const float left = static_cast<float>(crossing - there) * 0.015625f, in = GapTo(search, edge, p.Origin) + edge.Support + 1.f, top = TopAt(edge, p.Origin);
+					const Vector3D at(p.Origin.x + p.Velocity.x * left - nx * in, p.Origin.y + p.Velocity.y * left - ny * in, top + 2.f);
+					CGameTrace under{};
+					--TracesLeft;
+					TraceHull("pixelsurf fly top", at, Vector3D(at.x, at.y, top - 2.f), Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), under);
+					if (!ValidHit(under) || under.Normal.z < search.Standable)
+						break;
+					found = true;
+					along = got;
+					best = first;
+					bestTurns = turns;
+					bestAt = there;
+					how = kind == Brake::Turn ? "turned back" : kind == Brake::Straight ? "braked" : "the wall stops it";
+					if (kind != Brake::Turn)
+						break;
+				}
+			}
+		}
+		if (!found)
+			return false;
+		way = Way{};
+		way.Yaw = best.Yaw;
+		way.Left = best.Left;
+		static ULONGLONG flyLog = 0;
+		if (Every(flyLog, 250))
+			MESSAGE_INFO("[ps] fly in: gap %.2f, %d ticks to the ledge, next to it in %d (%d turned, %s), %.0f u/s -> %.0f along", GapTo(search, edge, start.Origin), crossing, bestAt, bestTurns, how, speed, along);
+		return true;
+	}
+
 	bool Steer(Search& search, Way& way)
 	{
 		const auto no = [](const char* why) -> bool
@@ -2185,11 +2392,16 @@ namespace
 		AirModel::Player player = start;
 		MovePlan first;
 		bool haveFirst = false;
+		int arrived = 64;
+		const bool fly = GapTo(search, edge, start.Origin) > FLY_GAP && start.Velocity.z < 0.f;
+		const bool fast = -(start.Velocity.x * search.NormalX + start.Velocity.y * search.NormalY) > FLY_SLOW + 1.f;
 		for (int i = 0; i < 64; ++i)
 		{
 			const float half = edge.Air.Gravity * 0.5f * 0.015625f;
 			const float gap = GapTo(search, edge, player.Origin);
 			const float top = TopAt(edge, player.Origin);
+			if (gap < 0.1f)
+				arrived = (std::min)(arrived, i);
 			const float end = player.Origin.z + (EdgeVz(edge, player) - half) * 0.015625f + player.Remainder;
 			// still rising to it: the apex may clear the top (was "under it" every rising cmd = no approach until ~2 ticks before the apex)
 			const bool below = player.Origin.z - top < 0.f;
@@ -2201,6 +2413,8 @@ namespace
 				// nothing to be done about it any more
 				if (i > 0)
 				{
+					if (fly && (gap > 0.1f || gap < -0.05f || fast || i - arrived < FLY_EARLY) && FlyIn(search, edge, start, i, way))
+						return true;
 					if (gap > 0.1f || gap < -0.05f)
 						return no("cannot be next to it in time");
 					break;
@@ -2304,7 +2518,7 @@ namespace
 			const float under = top - player.Origin.z;
 			const float rest = below && under > RISE_FAR ? (std::min)(under * RISE_PART, RISE_OFF) : 0.f;
 			const float aim = (std::max)(ENTRY_GAP, (std::min)(gap, rest));
-			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), x, y);
+			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake, true), x, y);
 			if (!haveFirst)
 			{
 				first = plan;
@@ -2337,7 +2551,7 @@ namespace
 					const auto aimAt = [&](float aim, AirModel::Player& after)
 						{
 							float ax, ay;
-							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), ax, ay);
+							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake, true), ax, ay);
 							after = player;
 							AirModel::Tick(edge.Air, after, ax, ay, p.Left != 0.f ? 1.f : 0.f);
 						};
@@ -2460,7 +2674,7 @@ namespace
 								caught ? "caught" : "caught by none", tried, crossOver, player.Velocity.z, gap, guess, caught ? inLo : 0.f, caught ? inHi : 0.f,
 								landAim > -FLT_MAX ? landAim : 0.f, outAim < FLT_MAX ? outAim : 0.f, ends);
 					}
-					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen, brake), x, y);
+					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen, brake, !hull), x, y);
 					first = plan;
 					if (crossingNext && Every(CrossLog, 250))
 						MESSAGE_INFO("[ps] approach: the next command crosses the ledge, %s (gap %.4f, top %.3f%s, at %.1f %.1f)", caught ? "aimed where it catches" : "no aim catches there", gap, top,
@@ -2688,6 +2902,8 @@ namespace MovementInternal
 		// ---- the ledge ----
 
 		FindLedge(search);
+		if (!search.Found && search.Velocity.z < 0.f && LegSurfVars::AssistFov > 0.f)
+			FarLedge(search);
 		if (!search.Found)
 		{
 			static ULONGLONG noLedgeLog = 0;
@@ -2695,8 +2911,11 @@ namespace MovementInternal
 				MESSAGE_INFO("[ps] near the apex, no ledge: z %.2f vz %.1f, traces %d%s", search.Origin.z, search.Velocity.z, search.Used, search.OutOfTraces ? " (out of traces)" : "");
 			return Reset("no ledge");
 		}
-		FollowTurn(search);
-		NextFace(search);
+		if (!search.Far)
+		{
+			FollowTurn(search);
+			NextFace(search);
+		}
 		// (up a ramp being ridden the rise is the slope's: its gradient is only there on the locked one)
 		const bool rising = SlopeVz(search.GradX, search.GradY, search.Velocity) > 0.f;
 
@@ -2823,6 +3042,9 @@ namespace MovementInternal
 			State.Bracket = false;
 			State.S = 0.f;
 		}
+		// the wall search only shoves the flight about out there (lab 12-21), the engine gets the cmd
+		else if (search.Far || (State.Held == 0 && !rising && search.Gap > 1.5f && !HaveCrossCatch && !HeldAbove))
+			return Reset("no way to the ledge");
 		else if (rising)
 		{
 			static ULONGLONG risingLog = 0;
@@ -2933,6 +3155,7 @@ namespace MovementInternal
 		State.AnchorX = search.Origin.x;
 		State.AnchorY = search.Origin.y;
 		State.Locked = true;
+		State.Far = search.Far;
 		State.Command = pCommand->CommandNumber;
 		State.WriteAgain = true;
 

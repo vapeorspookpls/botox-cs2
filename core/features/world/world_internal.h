@@ -29,6 +29,7 @@ namespace n_world
 	void fog_update( bool restore );
 	void fog_level_shutdown( );
 
+	C_BaseEntity* find_map_sun( int& index );
 	void sun_update( bool restore );
 	void sun_level_shutdown( );
 

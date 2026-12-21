@@ -51,6 +51,9 @@ public:
 	// the node's origin -> the exact one the last tick ended at, per axis the node holds the rounded copy of (exact_start.h Snap), as the
 	// game's next tick and our trials start. True: an axis changed
 	static bool ExactEnd(float origin[3]);
+	// How far the server's z + m_flAccumulatedJumpError can be off ours at the start of cmd (never sent, exact_start.h Rests). False: not
+	// at all, no split since the last jump
+	static bool RestDoubt(uint32_t cmd, float& low, float& high);
 	// 1 = the server ran cmd as a substitute (late: no subtick moves / presses), 0 = it ran ours, -1 = not acked yet / too old
 	static int RanAsSubstitute(uint32_t cmd);
 	// movement: the last cmd with a hop press of ours (bhop / jumpbug) and the cmd that pressed again for it; NetTick logs

@@ -38,6 +38,7 @@ namespace EdgeBugLogic
 		float course_yaw = 0.f, cone = 180.f;
 		bool course_valid = false;
 		bool strict = false;               // confirmed_candidate's
+		bool late_duck = false;            // stand ( full push ) until the standing hull would touch, duck on that tick
 		int runs = 0, ticks = 0;
 		int touch_tick = -1;               // latest landing that met its lip
 		// mouse rate ( murky extended paths ): your keys held toward rate_yaw, turning s x rate_turn a tick. 0 = shapes
@@ -53,6 +54,7 @@ namespace EdgeBugLogic
 			End end = End::open;
 			int tick = -1;  // of the bug / landing
 			float z = 0.f;
+			int duck = 0;       // late duck: the tick it goes down, -1 = never
 			bool touch = false; // landing: met the lip in its last tick. Without = the ground check's 2 u reached it: no eb on that lip in this stance
 			Vector3D at;        // after the bug tick
 		};
@@ -151,7 +153,7 @@ namespace EdgeBugLogic
 		{
 			runs++;
 			flown[ 0 ] = root;
-			int made = 0, chunk = 8;
+			int made = 0, chunk = 8, duck = late_duck ? -1 : 0;
 			bool tick = false;
 			for ( int i = 0; i < limit; ) {
 				const int stance_end = static_cast< int >( stance.size( ) );
@@ -179,6 +181,14 @@ namespace EdgeBugLogic
 					if ( n > 1 )
 						continue;
 				}
+				if ( duck < 0 ) { // air duck: instant, feet up 9, before the move
+					flown[ i ].Ducked = true;
+					flown[ i ].Origin.z += 9.f;
+					duck  = made = i;
+					chunk = 4;
+					tick  = false;
+					continue;
+				}
 				tick = false;
 				const AirModel::Player at = flown[ i ];
 				AirModel::Player& p       = flown[ i + 1 ];
@@ -190,7 +200,7 @@ namespace EdgeBugLogic
 				if ( p.OnGround ) {
 					if ( p.Touched )
 						touch_tick = std::max( touch_tick, i );
-					return { End::land, i, p.Origin.z, p.Touched };
+					return { End::land, i, p.Origin.z, duck, p.Touched };
 				}
 				if ( p.Touched && at.Velocity.z < -15.f &&
 				     physical_bug( at.Velocity.z, p.Velocity.z, half_gravity, TrickCore::Length2D( at.Velocity ), TrickCore::Length2D( p.Velocity ) ) ) {
@@ -198,10 +208,10 @@ namespace EdgeBugLogic
 					AirModel::Player next = p;
 					AirModel::Tick( rules, next, 1.f, 0.f, 0.f );
 					if ( confirmed_candidate( next.OnGround, next.Velocity.z, at.Velocity.z, p.Velocity.z, half_gravity, strict ) )
-						return { End::bug, i, p.Origin.z, false, p.Origin };
+						return { End::bug, i, p.Origin.z, duck, false, p.Origin };
 					if ( next.OnGround ) {
 						touch_tick = std::max( touch_tick, i );
-						return { End::land, i, next.Origin.z, true };
+						return { End::land, i, next.Origin.z, duck, true };
 					}
 				}
 				if ( p.Velocity.z > 0.f && at.Velocity.z <= 0.f ) // bounced

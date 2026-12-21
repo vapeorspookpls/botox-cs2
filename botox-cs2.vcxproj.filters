@@ -741,6 +741,9 @@
     <ClCompile Include="core\features\screen\color_correction.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\screen\depth_fx.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\screen\draw_hook.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
@@ -751,6 +754,9 @@
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\motion_blur.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\scene_cover.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\scene_depth.cpp">
@@ -1105,6 +1111,9 @@
       <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\vp_sky_lightning.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\sun_shadow.h">
       <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\vp_sky_shader.h">
@@ -1554,7 +1563,13 @@
     <ClInclude Include="core\features\screen\blind_wire_draw.h">
       <Filter>core\features\screen</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\screen\depth_warp_shader.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\screen\draw_hook.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\scene_cover.h">
       <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\fx.h">

@@ -214,7 +214,7 @@ float JumpErrorMaxOff = 0.f, OriginMaxOff = 0.f, VelocityMaxOff = 0.f;
 
 exact_start::Book ExactStarts;
 exact_start::Rests ServerRests;
-uint32_t RestFixes = 0;
+uint32_t RestFixes = 0, RestFollows = 0;
 float RestFixMax = 0.f;
 cpu_match::Judge CpuJudge;
 uint32_t StartsPutBack = 0, StartsElsewhere = 0, StartsSame = 0;
@@ -899,9 +899,9 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 	if (StartsPutBack || StartsElsewhere)
 		MESSAGE_INFO("[prediction] run again from a snapshot: %u move starts rounded by it, put back exactly (max off %.6f u, %.5f u/s, rest %.6f); %u starts somewhere else (real mispredictions), %u the same",
 			StartsPutBack, StartOriginOff, StartVelocityOff, StartRestOff, StartsElsewhere, StartsSame);
-	if (RestFixes)
-		MESSAGE_INFO("[prediction] z rest: %u times the server's height was 1/64 off ours, rest set to what its heights allow (by %.6f at most)", RestFixes, RestFixMax);
-	RestFixes = 0;
+	if (RestFixes || RestFollows)
+		MESSAGE_INFO("[prediction] z rest: %u times the server's height was 1/64 off ours, rest set to what its heights allow; %u real splits, rest worked out from the cmd before (by %.6f at most)", RestFixes, RestFollows, RestFixMax);
+	RestFixes = RestFollows = 0;
 	RestFixMax = 0.f;
 	StartsPutBack = StartsElsewhere = StartsSame = 0;
 	StartOriginOff = StartVelocityOff = StartRestOff = 0.f;
@@ -1069,14 +1069,20 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 		static const uint32_t flagsOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_fFlags");
 		const bool air = flagsOffset && !(*reinterpret_cast<const uint32_t*>(pawn + flagsOffset) & 1);
 		// a run from a snapshot whose z is 1/64 off ours: the rest the server never sends is another one
-		if (const float rest = start.Rest; label < PieceLabel && air && ServerRests.Correct(label, start))
+		// (false but another start: a real split whose rest / place follows from the cmd before)
+		if (const exact_start::Start sent = start; label < PieceLabel && air)
 		{
-			ExactStarts.Forget(label);
-			std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
-			std::memcpy(pMove + MOVE_VELOCITY, start.Velocity, 12);
-			std::memcpy(services + restOffset, &start.Rest, 4);
-			++RestFixes;
-			RestFixMax = (std::max)(RestFixMax, std::fabs(start.Rest - rest));
+			const bool flip = ServerRests.Correct(label, start);
+			if (flip)
+				ExactStarts.Forget(label);
+			if (flip || std::memcmp(&start, &sent, sizeof(start)))
+			{
+				std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
+				std::memcpy(pMove + MOVE_VELOCITY, start.Velocity, 12);
+				std::memcpy(services + restOffset, &start.Rest, 4);
+				++(flip ? RestFixes : RestFollows);
+				RestFixMax = (std::max)(RestFixMax, std::fabs(start.Rest - sent.Rest));
+			}
 		}
 		const exact_start::Start found = start;
 		exact_start::Start ours = start;
@@ -1192,6 +1198,13 @@ bool Prediction::ExactEnd(float origin[3])
 	if (RealChain.Have)
 		exact_start::Continue(RealChain.End, origin);
 	return std::memcmp(before, origin, 12) != 0;
+}
+
+// the rows are by the last cmd done, one before the one that starts there
+bool Prediction::RestDoubt(uint32_t cmd, float& low, float& high)
+{
+	ServerRests.Doubt(cmd - 1, low, high);
+	return high > low;
 }
 
 int Prediction::RanAsSubstitute(uint32_t cmd)

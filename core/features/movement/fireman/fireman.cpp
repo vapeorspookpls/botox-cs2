@@ -447,7 +447,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     {
         Action action=decision.action;
         if(ladder(root)&&action.jump&&!exit_ready(root,decision.target,half)&&jump_ready(root))
-        {action.jump=0;action.forward=1;action.left=0;action.pitch=89;action.yaw=into_yaw(decision.target);}
+            action=slide_action(root,decision.target);
         pending_action=action;pending_root=root;pending_encoding_root=decision.root;pending_encoding_buttons=decision.previous_buttons;pending_target=decision.target;pending_end=decision.end;
         pending_expected=decision.expected;pending_reapplication=true;pending=true;pending_rush=decision.rush;
         trace_row.action=action;trace_row.target=decision.target;trace_row.target_valid=true;trace_row.plan_end=decision.end;
@@ -593,7 +593,20 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
                 // it can be fixed; tall ladders keep 24
                 const bool can_rush=o.approach&&!target.side_path&&rush_drop(root,target,half,physics);const int reach=can_rush?40:24;
                 Plan candidate;const char *catch_reason=nullptr;int depth=std::clamp(budget.affordable(reach),2,reach);bool doomed=false;
-                bool candidate_ok=catch_plan(driver,root,target,half,0.f,depth,o.approach,candidate,physics,&catch_reason,nullptr,rush&&can_rush,&doomed);
+                bool early=false;
+                const int early_depth=o.approach&&!rush?std::min(early_ticks(root,target,half,physics),depth/2):0;
+                if(early_depth>=3)
+                {
+                    Plan fast;early=catch_plan(driver,root,target,half,0.f,early_depth,true,fast,physics,nullptr,nullptr,true)&&early_pays(fast,target,half,physics);
+                    if(early)
+                    {
+                        candidate=fast;
+                        if(configured.diagnostics)MESSAGE_INFO("[fireman] early grab: z %.1f vz %.1f, %.0fu to slide",root.origin[2],root.velocity[2],root.origin[2]-target.bottom);
+                    }
+                    if(driver.failed)return false;
+                    depth=std::clamp(budget.affordable(reach),2,reach);
+                }
+                bool candidate_ok=early||catch_plan(driver,root,target,half,0.f,depth,o.approach,candidate,physics,&catch_reason,nullptr,rush&&can_rush,&doomed);
                 if(!candidate_ok&&rush&&can_rush&&!driver.failed&&driver.admit(3))
                     candidate_ok=catch_plan(driver,root,target,half,0.f,std::clamp(budget.affordable(reach),2,reach),o.approach,candidate,physics,&catch_reason,nullptr,false,&doomed);
                 else if(!rush&&doomed&&can_rush&&!driver.failed&&driver.admit(3))

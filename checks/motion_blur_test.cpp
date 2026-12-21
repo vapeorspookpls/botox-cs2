@@ -3,6 +3,7 @@
 #include "../core/features/screen/motion_blur_math.h"
 #include "../core/features/screen/reflections_math.h"
 #include "../core/features/screen/ambient_occlusion_math.h"
+#include "../core/features/world/vp_sky_shader.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -57,7 +58,8 @@ struct gpu_t {
 		dev->CreateSamplerState( &d, &smp[ 1 ] );
 	}
 
-	image run( const char* body, const image& in, const float* rows, int count, const image* second = nullptr, const std::vector< float >* depth = nullptr, const image* third = nullptr )
+	image run( const char* body, const image& in, const float* rows, int count, const image* second = nullptr, const std::vector< float >* depth = nullptr, const image* third = nullptr,
+	           const image* fourth = nullptr )
 	{
 		const auto code = compile( std::string( k_prelude ) + body, "ps_5_0" );
 		ComPtr< ID3D11PixelShader > ps;
@@ -73,8 +75,8 @@ struct gpu_t {
 
 		D3D11_TEXTURE2D_DESC td{ W, H, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET };
 		D3D11_SUBRESOURCE_DATA ti{ in.data( ), W * sizeof( px ) };
-		ComPtr< ID3D11Texture2D > src, src2, src3, dst, read, dep;
-		ComPtr< ID3D11ShaderResourceView > srv[ 3 ], dsrv;
+		ComPtr< ID3D11Texture2D > src, src2, src3, src4, dst, read, dep;
+		ComPtr< ID3D11ShaderResourceView > srv[ 4 ], dsrv;
 		ComPtr< ID3D11RenderTargetView > rtv;
 		dev->CreateTexture2D( &td, &ti, &src );
 		dev->CreateTexture2D( &td, nullptr, &dst );
@@ -88,6 +90,11 @@ struct gpu_t {
 			D3D11_SUBRESOURCE_DATA ti3{ third->data( ), W * sizeof( px ) };
 			dev->CreateTexture2D( &td, &ti3, &src3 );
 			dev->CreateShaderResourceView( src3.Get( ), nullptr, &srv[ 2 ] );
+		}
+		if ( fourth ) {
+			D3D11_SUBRESOURCE_DATA ti4{ fourth->data( ), W * sizeof( px ) };
+			dev->CreateTexture2D( &td, &ti4, &src4 );
+			dev->CreateShaderResourceView( src4.Get( ), nullptr, &srv[ 3 ] );
 		}
 		dev->CreateRenderTargetView( dst.Get( ), nullptr, &rtv );
 		td.Usage = D3D11_USAGE_STAGING, td.BindFlags = 0, td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -111,7 +118,7 @@ struct gpu_t {
 			check( SUCCEEDED( dev->CreateTexture2D( &dd, &di, &dep ) ), "depth texture" );
 			dev->CreateShaderResourceView( dep.Get( ), nullptr, &dsrv );
 		}
-		ID3D11ShaderResourceView* views[ 9 ] = { srv[ 0 ].Get( ), srv[ 1 ].Get( ), srv[ 2 ].Get( ), nullptr, nullptr, nullptr, nullptr, nullptr, dsrv.Get( ) };
+		ID3D11ShaderResourceView* views[ 9 ] = { srv[ 0 ].Get( ), srv[ 1 ].Get( ), srv[ 2 ].Get( ), srv[ 3 ].Get( ), nullptr, nullptr, nullptr, nullptr, dsrv.Get( ) };
 		ctx->PSSetShaderResources( 0, 9, views );
 		ctx->OMSetRenderTargets( 1, rtv.GetAddressOf( ), nullptr );
 		ctx->Draw( 3, 0 );
@@ -861,6 +868,37 @@ int main( )
 						check( at( done, u, v ).b == 1.f && at( done, u, v ).r == 0.f, "reflections: sky untouched" );
 						check( at( done, gun_u, gun_v ).g == 0.f && at( done, gun_u, gun_v ).b == 0.f, "reflections: gun untouched" );
 
+						/* the game's crosshair sits in the picture: rays must not see it, and it stays on top */
+						if ( quality == 1 ) {
+							image crossed = scene;
+							const auto on_cross = []( const int x, const int y ) {
+								const int dx = std::abs( x - W / 2 ), dy = std::abs( y - H / 2 );
+								return ( dx < 2 && dy < 16 ) || ( dy < 2 && dx < 16 );
+							};
+							for ( int y = 0; y < H; ++y )
+								for ( int x = 0; x < W; ++x )
+									if ( on_cross( x, y ) )
+										crossed[ y * W + x ] = { 0.f, 0.f, 4.f, 0.25f };
+							const image behind  = gpu.run( ssr::k_crosshair_shader, crossed, nullptr, 0, &scene );
+							const image dirty   = gpu.run( ssr::k_trace_shader, normals, b[ 0 ], ssr::k_rows, &crossed, &d, &sky );
+							const image cut     = gpu.run( ssr::k_trace_shader, normals, b[ 0 ], ssr::k_rows, &crossed, &d, &sky, &behind );
+							const image cut_sky = gpu.run( ssr::k_sky_shader, crossed, b[ 0 ], ssr::k_rows, &behind, &d );
+							std::printf( "     reflections: crosshair seen by rays %.4f, with the copy %.6f\n", diff( dirty, raw ), diff( cut, raw ) );
+							check( diff( dirty, raw ) > 0.1f, "reflections: crosshair is mirrored without the clean copy" );
+							check( diff( cut, raw ) < 1e-5f && std::fabs( cut_sky[ 0 ].b - sky[ 0 ].b ) < 1e-5f, "reflections: crosshair gone from rays + sky color" );
+							const image full( W * H, px{ 0.5f, 0.5f, 0.5f, 0.5f } );
+							const image over = gpu.run( ssr::k_composite_shader, full, b[ 0 ], ssr::k_rows, &crossed, nullptr, &behind );
+							bool on_top = true;
+							for ( int y = 0; y < H; ++y )
+								for ( int x = 0; x < W; ++x )
+									on_top = on_top && ( over[ y * W + x ].b == 4.f ) == on_cross( x, y );
+							check( on_top, "reflections: crosshair stays on top, nothing else does" );
+							/* a full screen layer after the copy is not a crosshair: reflections still drawn */
+							const image grey_all = make( []( int, int ) { return 0.3f; } );
+							const image washed   = gpu.run( ssr::k_crosshair_shader, grey_all, nullptr, 0, &scene );
+							check( washed[ H / 2 * W + W / 2 ].a == 0.5f, "reflections: full screen change is no crosshair" );
+						}
+
 						/* cs2: world drawn into 0 .. 0.95 of the buffer. folded = same picture, unfolded = bent */
 						if ( z->sky == 1.f ) {
 							std::vector< float > slice = d;
@@ -896,6 +934,39 @@ int main( )
 				}
 			}
 		}
+	}
+	/* sniper lens: undone for the rays, put back on top of the reflections */
+	for ( const float k : { 0.f, 0.15f } ) {
+		namespace ssr = n_reflections_math;
+		const std::string head = n_vp_sky_shader::k_scope;
+		float b[ ssr::k_rows ][ 4 ]{ };
+		b[ 8 ][ 0 ] = W, b[ 8 ][ 1 ] = H;
+		b[ 24 ][ 0 ] = 1.f, b[ 24 ][ 1 ] = k, b[ 24 ][ 2 ] = k * 20.f, b[ 24 ][ 3 ] = k * -10.f, b[ 25 ][ 0 ] = 2.f;
+		const image world = make( []( const int x, const int y ) { return 0.5f + 0.2f * std::sin( x * 0.02f ) + 0.1f * std::cos( y * 0.03f ); } );
+		const std::string lens = head + SSR_LENS_COMMON
+			"float4 main(float2 uv:TEXCOORD0,float4 pos:SV_Position):COLOR0{float2 r,g,b;float l=scope_lens(pos.xy,c8.xy,r,g,b);"
+			"return float4(to_srgb(to_linear(float3(tex2D(s0,r).r,tex2D(s0,g).g,tex2D(s0,b).b))*l),1);}";
+		const image seen = gpu.run( lens.c_str( ), world, b[ 0 ], ssr::k_rows );
+		const image back = gpu.run( ( head + ssr::k_unlens_shader ).c_str( ), seen, b[ 0 ], ssr::k_rows );
+		float worst = 0.f;
+		int known   = 0;
+		for ( int i = 0; i < W * H; ++i )
+			if ( back[ i ].a > 0.99f )
+				++known, worst = std::max( { worst, std::fabs( back[ i ].r - world[ i ].r ), std::fabs( back[ i ].g - world[ i ].g ), std::fabs( back[ i ].b - world[ i ].b ) } );
+		std::printf( "     lens k %.2f: off by max %.3f, known %.1f%%\n", k, worst, 100.f * known / ( W * H ) );
+		/* moving = the game blurs the lines, only a still scope has them black */
+		check( k > 0.f || seen[ H / 2 * W + W / 2 ].g < 0.15f, "lens: cross line is dark in the picture" );
+		check( worst < 0.05f && known > W * H * 0.15f, "lens: picture behind it comes back, no lines, no black" );
+
+		const image full( W * H, px{ 0.5f, 0.5f, 0.5f, 0.5f } );
+		const image over = gpu.run( ( head + ssr::k_lens_composite_shader ).c_str( ), full, b[ 0 ], ssr::k_rows, &seen );
+		float leak = 0.f;
+		for ( int y = 0; y < H; ++y )
+			for ( int x = 0; x < W; ++x )
+				if ( std::hypot( x + 0.5f - W * 0.5f + 1.2f * b[ 24 ][ 2 ], y + 0.5f - H * 0.5f + 1.2f * b[ 24 ][ 3 ] ) > 0.43f * H )
+					leak = std::max( leak, over[ y * W + x ].g );
+		check( leak < 1e-4f, "lens: no reflection on the black" );
+		check( over[ ( H / 2 + 40 ) * W + W / 2 + 40 ].g > seen[ ( H / 2 + 40 ) * W + W / 2 + 40 ].g + 0.05f, "lens: reflection inside it" );
 	}
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_ambient_occlusion_math::k_half_shader, "ps_5_0" );
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_ambient_occlusion_math::k_occlusion_shader, "ps_5_0" );

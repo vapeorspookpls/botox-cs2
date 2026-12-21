@@ -1,4 +1,5 @@
 #include "world_internal.h"
+#include "sun_shadow.h"
 #include "vp_sky.h"
 
 #include <algorithm>
@@ -16,9 +17,12 @@ namespace
 		float m_next_search    = 0.f;
 		bool m_captured        = false;
 		Vector3D m_stored{ };
+		n_sun_shadow::state_t m_stored_shadow{ };
+		bool m_shadow = false;
 		float m_drift = 0.f, m_last = 0.f;
 	};
 	sun_state_t g_sun{ };
+	bool g_searched = false;
 
 	struct shadow_cvar_t {
 		CConVar* m_convar = nullptr;
@@ -33,19 +37,32 @@ namespace
 		return offset;
 	}
 
-	C_BaseEntity* find_light( int& index )
+	std::uint32_t identity_offset( )
 	{
-		for ( int i = EntitySystem::NextEntityIndex( 0 ); i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
-			C_BaseEntity* entity = EntitySystem::GetEntityByIndex( i );
-			if ( !entity )
-				continue;
-			const CSchemaClassBinding* binding = entity->GetSchemaClassBinding( );
-			if ( binding && binding->szName && !std::strcmp( binding->szName, "C_LightEnvironmentEntity" ) ) {
-				index = i;
-				return entity;
-			}
+		static const std::uint32_t offset = SchemaManager::GetOffset( "CEntityInstance", "m_pEntity" );
+		return offset;
+	}
+
+	std::uint32_t group_offset( )
+	{
+		static const std::uint32_t offset = SchemaManager::GetOffset( "CEntityIdentity", "m_worldGroupId" );
+		return offset;
+	}
+
+	bool world_group( C_BaseEntity* entity, std::uint32_t& out )
+	{
+		const std::uint32_t identity_at = identity_offset( ), group_at = group_offset( );
+		if ( !entity || !identity_at || !group_at )
+			return false;
+		__try {
+			const auto identity = *reinterpret_cast< std::uintptr_t* >( reinterpret_cast< std::uintptr_t >( entity ) + identity_at );
+			if ( !identity )
+				return false;
+			out = *reinterpret_cast< std::uint32_t* >( identity + group_at );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
 		}
-		return nullptr;
 	}
 
 	bool write_angles( C_BaseEntity* entity, const Vector3D& angles )
@@ -69,6 +86,40 @@ namespace
 			if ( !node )
 				return false;
 			out = *reinterpret_cast< Vector3D* >( reinterpret_cast< std::uintptr_t >( node ) + angle_offset( ) );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	const n_sun_shadow::offsets_t& shadow_offsets( )
+	{
+		static const n_sun_shadow::offsets_t offsets{ SchemaManager::GetOffset( "CLightComponent", "m_nDirectLight" ),
+			                                          SchemaManager::GetOffset( "CLightComponent", "m_nBakedShadowIndex" ),
+			                                          SchemaManager::GetOffset( "CLightComponent", "m_bMixedShadows" ) };
+		return offsets;
+	}
+
+	std::uint32_t component_offset( )
+	{
+		static const std::uint32_t offset = SchemaManager::GetOffset( "C_LightEntity", "m_CLightComponent" );
+		return offset;
+	}
+
+	/* the game reads these on the next relatch ( write_angles ) */
+	bool swap_shadow( C_BaseEntity* entity, const n_sun_shadow::state_t& state, n_sun_shadow::state_t* old )
+	{
+		const std::uint32_t component_at  = component_offset( );
+		const n_sun_shadow::offsets_t& at = shadow_offsets( );
+		if ( !component_at || !at.valid( ) )
+			return false;
+		__try {
+			void* const component = *reinterpret_cast< void** >( reinterpret_cast< std::uintptr_t >( entity ) + component_at );
+			if ( !component )
+				return false;
+			if ( old )
+				*old = n_sun_shadow::read( component, at );
+			n_sun_shadow::write( component, at, state );
 			return true;
 		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
 			return false;
@@ -102,10 +153,48 @@ namespace
 
 	void restore_light( )
 	{
-		if ( g_sun.m_captured && g_sun.m_entity && EntitySystem::GetEntityByIndex( g_sun.m_index ) == g_sun.m_entity )
+		if ( g_sun.m_captured && g_sun.m_entity && EntitySystem::GetEntityByIndex( g_sun.m_index ) == g_sun.m_entity ) {
+			if ( g_sun.m_shadow )
+				swap_shadow( g_sun.m_entity, g_sun.m_stored_shadow, nullptr );
 			write_angles( g_sun.m_entity, g_sun.m_stored );
+		}
 		g_sun.m_captured = false;
+		g_sun.m_shadow   = false;
 	}
+}
+
+/* buy menu, mvp, item and intro scenes bring their own light_environment into the same entity list, often at a lower index.
+   the map's one shares the local player's world group ( the game picks a light's scene by it, client 0x1801c52d0 ) */
+C_BaseEntity* n_world::find_map_sun( int& index )
+{
+	std::uint32_t own = 0;
+	if ( !world_group( reinterpret_cast< C_BaseEntity* >( local_pawn( ) ), own ) )
+		return nullptr;
+
+	for ( int i = EntitySystem::NextEntityIndex( 0 ); i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
+		C_BaseEntity* const entity = EntitySystem::GetEntityByIndex( i );
+		if ( !entity )
+			continue;
+		const CSchemaClassBinding* const binding = entity->GetSchemaClassBinding( );
+		if ( !binding || !binding->szName || std::strcmp( binding->szName, "C_LightEnvironmentEntity" ) )
+			continue;
+
+		std::uint32_t group = 0;
+		Vector3D angles{ };
+		const bool known = world_group( entity, group );
+		read_angles( entity, angles );
+		const bool map = known && group == own;
+		if ( map || !g_searched )
+			MESSAGE_INFO( "[sun] light_environment %d: group %u ( player %u ), angles %.1f %.1f %.1f -> %s", i, group, own, angles.x, angles.y, angles.z,
+			              map ? "map sun" : "other scene" );
+		if ( map ) {
+			index      = i;
+			g_searched = true;
+			return entity;
+		}
+	}
+	g_searched = true;
+	return nullptr;
 }
 
 void n_world::sun_update( const bool restore )
@@ -126,6 +215,7 @@ void n_world::sun_update( const bool restore )
 	if ( g_sun.m_entity && EntitySystem::GetEntityByIndex( g_sun.m_index ) != g_sun.m_entity ) {
 		g_sun.m_entity   = nullptr;
 		g_sun.m_captured = false;
+		g_sun.m_shadow   = false;
 	}
 
 	const float now = n_world::now( );
@@ -133,14 +223,19 @@ void n_world::sun_update( const bool restore )
 		if ( now < g_sun.m_next_search )
 			return;
 		g_sun.m_next_search = now + 2.f;
-		if ( !( g_sun.m_entity = find_light( g_sun.m_index ) ) )
+		if ( !( g_sun.m_entity = find_map_sun( g_sun.m_index ) ) )
 			return;
 	}
 
-	if ( !g_sun.m_captured ) {
+	const bool fresh = !g_sun.m_captured;
+	if ( fresh ) {
 		if ( !read_angles( g_sun.m_entity, g_sun.m_stored ) )
 			return;
 		g_sun.m_captured = true;
+		g_sun.m_shadow   = swap_shadow( g_sun.m_entity, n_sun_shadow::k_live, &g_sun.m_stored_shadow );
+		MESSAGE_INFO( "[sun] light %d: map angles %.1f %.1f %.1f, shadows %s ( was direct %d baked %d mixed %d )", g_sun.m_index, g_sun.m_stored.x,
+		              g_sun.m_stored.y, g_sun.m_stored.z, g_sun.m_shadow ? "live" : "FAILED", g_sun.m_stored_shadow.m_direct,
+		              g_sun.m_stored_shadow.m_baked, g_sun.m_stored_shadow.m_mixed );
 	}
 
 	const float delta = now - g_sun.m_last;
@@ -160,13 +255,14 @@ void n_world::sun_update( const bool restore )
 		wanted = Vector3D( orb.x, orb.y, wanted.z );
 
 	Vector3D current{ };
-	if ( read_angles( g_sun.m_entity, current ) && ( current.x != wanted.x || current.y != wanted.y || current.z != wanted.z ) )
+	if ( read_angles( g_sun.m_entity, current ) && ( fresh || current.x != wanted.x || current.y != wanted.y || current.z != wanted.z ) )
 		write_angles( g_sun.m_entity, wanted );
 }
 
 /* the light dies with the level, nothing to put back */
 void n_world::sun_level_shutdown( )
 {
-	g_sun = { };
+	g_sun      = { };
+	g_searched = false;
 	shadow_distance( false, 0.f );
 }
