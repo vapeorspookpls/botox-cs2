@@ -1259,7 +1259,7 @@ namespace
 
 	constexpr double BAKE_SLICE_MS = 3.0;
 	constexpr double BAKE_PIECE_MS = 20.0;
-	constexpr uint32_t PIXMAP_VERSION = 2; // v2: corrected edge orientation probe
+	constexpr uint32_t PIXMAP_VERSION = 3; // v3: outward hit normal check fixed
 	constexpr uint32_t PIXMAP_MAX_LINES = 2000000;
 	constexpr float PIXMAP_OFFSET = 0.3f;
 
@@ -1642,7 +1642,7 @@ namespace
 			return false;
 		if (StartSolid(trace) || !(trace.Fraction < 1.f))
 			return false;
-		if (Dot(trace.Normal, lip.Normal) >= -0.5f)
+		if (Dot(trace.Normal, lip.Normal) < 0.5f)
 			return false;
 		const float gap = 0.25f - 0.5f * trace.Fraction;
 		return gap >= 0.f && gap < 0.2f;
