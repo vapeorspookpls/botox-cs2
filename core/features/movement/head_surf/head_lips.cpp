@@ -1259,7 +1259,7 @@ namespace
 
 	constexpr double BAKE_SLICE_MS = 3.0;
 	constexpr double BAKE_PIECE_MS = 20.0;
-	constexpr uint32_t PIXMAP_VERSION = 1;
+	constexpr uint32_t PIXMAP_VERSION = 2; // v2: corrected edge orientation probe
 	constexpr uint32_t PIXMAP_MAX_LINES = 2000000;
 	constexpr float PIXMAP_OFFSET = 0.3f;
 
@@ -1627,11 +1627,13 @@ namespace
 
 	bool ProbeBakeLip(const Lip& lip, const LegSurf::World& w)
 	{
-		const float top = STAND_TOP;
-		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, top);
+		// a low probe box (2 u tall) just above / below the edge: enough to touch the wall face without
+		// hitting the floor or a ceiling (the full 72 u hull would fail near low crates)
+		const float probe_top = 2.f;
+		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, probe_top);
 		const float at = std::clamp(lip.Length * 0.5f, 0.5f, (std::max)(lip.Length - 0.5f, 0.5f));
 		const float line_z = lip.A.z;
-		const float z = lip.Top ? line_z - top - 0.05f : line_z + 0.05f;
+		const float z = lip.Top ? line_z - probe_top - 0.05f : line_z + 0.05f;
 		Vector3D from = Beside(lip, at, 0.25f);
 		Vector3D to = Beside(lip, at, -0.25f);
 		from.z = to.z = z;
@@ -1640,8 +1642,10 @@ namespace
 			return false;
 		if (StartSolid(trace) || !(trace.Fraction < 1.f))
 			return false;
+		if (Dot(trace.Normal, lip.Normal) >= -0.5f)
+			return false;
 		const float gap = 0.25f - 0.5f * trace.Fraction;
-		return gap - 0.03125f > 0.0025f && gap < 0.2f;
+		return gap >= 0.f && gap < 0.2f;
 	}
 
 	bool OrientBakeLip(Lip& lip, const LegSurf::World& w)
@@ -1798,6 +1802,8 @@ namespace
 		const double until = Milliseconds() + BAKE_SLICE_MS;
 		while (BakeEdgeIndex < BakeEdges.size())
 		{
+			if (Milliseconds() >= until)
+				break;
 			BakeEdge& edge = BakeEdges[BakeEdgeIndex];
 			if (!edge.Oriented)
 			{
