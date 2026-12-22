@@ -2093,6 +2093,7 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_pixel_surf_lines, true );
 		ADD_VARIABLE( bool, m_mv_pixel_surf_simple, false );
 		ADD_VARIABLE( int, m_mv_pixel_surf_distance, 500 );
+		ADD_VARIABLE( bool, m_mv_pixel_surf_map, true );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

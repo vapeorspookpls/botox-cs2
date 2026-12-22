@@ -3320,7 +3320,14 @@ namespace
 		if (ScannedCommand == pCommand->CommandNumber)
 			return;
 
+		const bool head_work = Variables::Misc::HeadSurf || SurfGlueVars::Enabled;
+		const bool pixel_wanted = Variables::Misc::PixelSurf && Variables::Misc::PixelSurfLines;
+		if (pixel_wanted)
+			HeadLips::EnsureMapCache();
 		ScannedCommand = pCommand->CommandNumber;
+		const bool pixel_live = pixel_wanted && !(Variables::Misc::PixelSurfMap && HeadLips::PixelMapActive());
+		if (!head_work && !pixel_live)
+			return;
 
 		float origin[3];
 		if (!RunCommandTrial::PredictedOrigin(pPawn, origin))
@@ -3331,7 +3338,6 @@ namespace
 		const uint32_t flags = Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0);
 		Vector3D mins, maxs;
 		PlayerHull(pawn, services, mins, maxs);
-		const bool head_work = Variables::Misc::HeadSurf || SurfGlueVars::Enabled;
 		HeadLips::Update(Vector3D(origin[0], origin[1], origin[2]), (flags & FL_ONGROUND) != 0, maxs.z, head_work);
 	}
 }

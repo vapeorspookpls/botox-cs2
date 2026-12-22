@@ -2,7 +2,12 @@
 #include "hull_faces.h"
 #include "../leg_surf/leg_surf_internal.h"
 #include <cfloat>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include "../../world/map_geo/resource_runtime.h"
 #include "../../world/map_geo/geometry_view.h"
 
@@ -1010,7 +1015,9 @@ namespace
 	};
 	constexpr int k_pixel_stand_order[] = { 8, 3, 4, 1, 6, 7 };
 	constexpr int k_pixel_duck_order[]  = { 8, 3, 0, 2, 5, 4 };
+	constexpr int k_pixel_all_order[]   = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
 	constexpr int k_pixel_order_count   = 6;
+	constexpr int k_pixel_all_count     = 9;
 
 	struct PixelRound
 	{
@@ -1078,17 +1085,18 @@ namespace
 		std::sort(PixelQueue.begin(), PixelQueue.end(), [](const Pending& a, const Pending& b) { return a.Distance > b.Distance; });
 	}
 
-	uint8_t TryPixelPiece(const Lip& lip, int piece, bool ducked, LegSurf::World& w, double until)
+	uint8_t TryPixelPiece(const Lip& lip, int piece, bool ducked, LegSurf::World& w, double until, bool all_recipes = false)
 	{
 		if (std::fabs(lip.Lean) > 0.001f)
 			return No;
 		const float line_z = lip.A.z;
 		const float at = std::clamp((static_cast<float>(piece) + 0.5f) * PIECE, 0.5f, (std::max)(lip.Length - 0.5f, 0.5f));
 		const float gravity_tick = w.Rules.Gravity * LegSurf::TICK;
-		const int* const order = ducked ? k_pixel_duck_order : k_pixel_stand_order;
+		const int* const order = all_recipes ? k_pixel_all_order : ducked ? k_pixel_duck_order : k_pixel_stand_order;
+		const int order_count = all_recipes ? k_pixel_all_count : k_pixel_order_count;
 		const float top = ducked ? DUCK_TOP : STAND_TOP;
 		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, top);
-		for (int i = 0; i < k_pixel_order_count; ++i)
+		for (int i = 0; i < order_count; ++i)
 		{
 			if (Milliseconds() >= until)
 				return Untested;
@@ -1243,6 +1251,641 @@ namespace
 		PixelDirty = false;
 		return true;
 	}
+
+	// ---- precomputed full-map pixel surf lines ----
+	// Bakes every vertical wall edge of the map's decoded collision geometry once, with the same leg surf
+	// fall recipes as the live scan (no distance / budget limits), stores the carries in
+	// C:\botox-cs2\maps\<map>.pxlines and draws them instead of the live scan when the cache is present.
+
+	constexpr double BAKE_SLICE_MS = 3.0;
+	constexpr double BAKE_PIECE_MS = 20.0;
+	constexpr uint32_t PIXMAP_VERSION = 1;
+	constexpr uint32_t PIXMAP_MAX_LINES = 2000000;
+	constexpr float PIXMAP_OFFSET = 0.3f;
+
+	std::shared_ptr<const mg::PreparedGeometry> MapPrepared;
+	uint64_t MapGeoHash = 0;
+	std::string MapStem;
+	bool MapLoaded = false;
+	bool MapCacheTried = false;
+	std::vector<Line> MapDrawn;
+
+	struct BakeEdge
+	{
+		Lip LipData;
+		std::vector<uint8_t> Stand;
+		std::vector<uint8_t> Duck;
+		int NextPiece = 0;
+		bool Oriented = false;
+	};
+
+	struct BakeKey
+	{
+		int32_t v[8];
+		bool operator==(const BakeKey&) const = default;
+	};
+
+	struct BakeKeyHash
+	{
+		size_t operator()(const BakeKey& key) const noexcept
+		{
+			uint64_t h = 14695981039346656037ull;
+			for (int i = 0; i < 8; ++i)
+			{
+				h ^= static_cast<uint32_t>(key.v[i]);
+				h *= 1099511628211ull;
+			}
+			return static_cast<size_t>(h);
+		}
+	};
+
+	std::vector<BakeEdge> BakeEdges;
+	std::vector<Line> BakeLines;
+	size_t BakeEdgeIndex = 0;
+	bool BakeActive = false;
+	bool BakeWaiting = false;
+	ULONGLONG BakeStartedAt = 0;
+	ULONGLONG BakeLogAt = 0;
+	int BakeSkippedEdges = 0;
+	std::atomic<bool> BakeRequested{ false };
+	std::atomic<bool> BakeRunningAtomic{ false };
+	std::atomic<bool> BakeWaitingAtomic{ false };
+	std::atomic<int> BakeEdgesDoneAtomic{ 0 };
+	std::atomic<int> BakeEdgesTotalAtomic{ 0 };
+	std::atomic<int> BakePiecesDoneAtomic{ 0 };
+	std::atomic<bool> MapLoadedAtomic{ false };
+	std::atomic<int> MapLineCountAtomic{ 0 };
+
+	void ClearMapLines()
+	{
+		AcquireSRWLockExclusive(&LinesLock);
+		MapDrawn.clear();
+		MapDrawn.shrink_to_fit();
+		ReleaseSRWLockExclusive(&LinesLock);
+		MapLoaded = false;
+		MapLoadedAtomic.store(false);
+		MapLineCountAtomic.store(0);
+	}
+
+	void AbortBake(const char* why)
+	{
+		if (BakeActive || BakeWaiting)
+			MESSAGE_INFO("[pixelsurf] bake aborted: %s", why);
+		BakeActive = false;
+		BakeWaiting = false;
+		BakeWaitingAtomic.store(false);
+		BakeEdges.clear();
+		BakeLines.clear();
+		BakeEdgeIndex = 0;
+		BakeRunningAtomic.store(false);
+		BakeEdgesDoneAtomic.store(0);
+		BakeEdgesTotalAtomic.store(0);
+		BakePiecesDoneAtomic.store(0);
+	}
+
+	uint64_t HashGeometry(const mg::Geometry& g)
+	{
+		uint64_t h = 14695981039346656037ull;
+		const auto mix = [&](const void* data, size_t bytes)
+			{
+				const uint8_t* p = static_cast<const uint8_t*>(data);
+				for (size_t i = 0; i < bytes; ++i)
+				{
+					h ^= p[i];
+					h *= 1099511628211ull;
+				}
+			};
+		const uint64_t nv = g.vertices.size();
+		mix(&nv, sizeof(nv));
+		for (const mg::Vec3& v : g.vertices)
+		{
+			const float f[3] = { v.x, v.y, v.z };
+			mix(f, sizeof(f));
+		}
+		const uint64_t nt = g.triangles.size();
+		mix(&nt, sizeof(nt));
+		for (const mg::Triangle& t : g.triangles)
+		{
+			const uint32_t d[4] = { t.a, t.b, t.c, t.flags };
+			mix(d, sizeof(d));
+		}
+		return h;
+	}
+
+	std::string CacheStem(const std::string& map)
+	{
+		std::string s = map;
+		for (char& c : s)
+			if (c == '\\')
+				c = '/';
+		if (s.rfind("maps/", 0) == 0)
+			s.erase(0, 5);
+		const std::string suffix = "/world_physics.vmdl_c";
+		if (s.size() > suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0)
+			s.resize(s.size() - suffix.size());
+		for (char& c : s)
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+				c = '_';
+		if (s.empty())
+			s = "unknown";
+		if (s.size() > 128)
+			s.resize(128);
+		return s;
+	}
+
+	std::string CachePath()
+	{
+		return "C:\\botox-cs2\\maps\\" + MapStem + ".pxlines";
+	}
+
+	bool WriteMapCache(const std::vector<Line>& lines)
+	{
+		CreateDirectoryA("C:\\botox-cs2", nullptr);
+		CreateDirectoryA("C:\\botox-cs2\\maps", nullptr);
+		const std::string path = CachePath();
+		FILE* f = nullptr;
+		if (fopen_s(&f, path.c_str(), "wb") != 0 || !f)
+		{
+			MESSAGE_INFO("[pixelsurf] map cache write failed: %s", path.c_str());
+			return false;
+		}
+		bool ok = true;
+		const char magic[4] = { 'B', 'X', 'P', 'X' };
+		const uint32_t version = PIXMAP_VERSION;
+		const uint32_t nameLen = static_cast<uint32_t>(MapStem.size());
+		const uint32_t count = static_cast<uint32_t>((std::min)(lines.size(), static_cast<size_t>(PIXMAP_MAX_LINES)));
+		const auto wr = [&](const void* p, size_t n)
+			{
+				if (ok)
+					ok = fwrite(p, 1, n, f) == n;
+			};
+		wr(magic, 4);
+		wr(&version, sizeof(version));
+		wr(&MapGeoHash, sizeof(MapGeoHash));
+		wr(&nameLen, sizeof(nameLen));
+		wr(MapStem.data(), MapStem.size());
+		wr(&count, sizeof(count));
+		for (uint32_t i = 0; i < count && ok; ++i)
+		{
+			const float d[6] = { lines[i].From.x, lines[i].From.y, lines[i].From.z, lines[i].To.x, lines[i].To.y, lines[i].To.z };
+			const uint8_t ducked = lines[i].Ducked ? 1 : 0;
+			wr(d, sizeof(d));
+			wr(&ducked, 1);
+		}
+		fclose(f);
+		if (ok)
+		{
+			MESSAGE_INFO("[pixelsurf] map cache saved: %s (%u lines, hash %016llX)", path.c_str(), count, static_cast<unsigned long long>(MapGeoHash));
+		}
+		else
+		{
+			MESSAGE_INFO("[pixelsurf] map cache write failed: %s", path.c_str());
+		}
+		return ok;
+	}
+
+	bool ReadMapCache()
+	{
+		ClearMapLines();
+		if (!MapPrepared || !MapGeoHash || MapStem.empty() || !Variables::Misc::PixelSurfMap)
+			return false;
+		const std::string path = CachePath();
+		FILE* f = nullptr;
+		if (fopen_s(&f, path.c_str(), "rb") != 0 || !f)
+		{
+			MESSAGE_INFO("[pixelsurf] no map cache for %s (%s) - live scan / bake", MapStem.c_str(), path.c_str());
+			return false;
+		}
+		char magic[4] = {};
+		uint32_t version = 0, nameLen = 0, count = 0;
+		uint64_t hash = 0;
+		bool ok = fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "BXPX", 4) == 0;
+		ok = ok && fread(&version, sizeof(version), 1, f) == 1 && version == PIXMAP_VERSION;
+		ok = ok && fread(&hash, sizeof(hash), 1, f) == 1;
+		ok = ok && fread(&nameLen, sizeof(nameLen), 1, f) == 1 && nameLen <= 128;
+		std::string stem;
+		if (ok)
+		{
+			stem.resize(nameLen);
+			ok = fread(stem.data(), 1, nameLen, f) == nameLen;
+		}
+		ok = ok && stem == MapStem && hash == MapGeoHash;
+		ok = ok && fread(&count, sizeof(count), 1, f) == 1 && count <= PIXMAP_MAX_LINES;
+		std::vector<Line> lines;
+		if (ok)
+		{
+			lines.reserve(count);
+			for (uint32_t i = 0; i < count && ok; ++i)
+			{
+				float d[6];
+				uint8_t ducked = 0;
+				ok = fread(d, sizeof(d), 1, f) == 1 && fread(&ducked, 1, 1, f) == 1;
+				if (ok)
+				{
+					Line line;
+					line.From = Vector3D(d[0], d[1], d[2]);
+					line.To = Vector3D(d[3], d[4], d[5]);
+					line.Ducked = ducked != 0;
+					lines.push_back(line);
+				}
+			}
+		}
+		fclose(f);
+		if (!ok)
+		{
+			MESSAGE_INFO("[pixelsurf] map cache stale/invalid for %s (hash mismatch or corrupt) - live scan / bake", MapStem.c_str());
+			return false;
+		}
+		AcquireSRWLockExclusive(&LinesLock);
+		MapDrawn.swap(lines);
+		ReleaseSRWLockExclusive(&LinesLock);
+		MapLoaded = true;
+		MapLoadedAtomic.store(true);
+		MapLineCountAtomic.store(static_cast<int>(MapDrawn.size()));
+		MESSAGE_INFO("[pixelsurf] map cache loaded: %s (%zu lines, hash %016llX)", path.c_str(), MapDrawn.size(), static_cast<unsigned long long>(MapGeoHash));
+		return true;
+	}
+
+	void EnsureMapCacheInternal()
+	{
+		if (!PixelWanted())
+			return;
+		const auto snapshot = mg::ResourceSnapshotNow();
+		const std::shared_ptr<const mg::PreparedGeometry> prepared =
+			snapshot && snapshot->status == mg::RuntimeStatus::Ready ? snapshot->prepared : nullptr;
+		if (prepared == MapPrepared)
+		{
+			if (Variables::Misc::PixelSurfMap && !MapLoaded && !MapCacheTried && !BakeActive && !BakeWaiting && MapPrepared)
+			{
+				MapCacheTried = true;
+				ReadMapCache();
+			}
+			return;
+		}
+
+		if (BakeActive)
+			AbortBake("map geometry changed");
+
+		MapPrepared = prepared;
+		MapGeoHash = 0;
+		MapStem.clear();
+		MapCacheTried = false;
+		ClearMapLines();
+		if (!prepared || !prepared->geometry)
+			return;
+
+		MapGeoHash = HashGeometry(*prepared->geometry);
+		MapStem = CacheStem(snapshot->map);
+		MESSAGE_INFO("[pixelsurf] map geometry %s: %zu tris, hash %016llX", MapStem.c_str(), prepared->geometry->triangles.size(),
+			static_cast<unsigned long long>(MapGeoHash));
+		if (Variables::Misc::PixelSurfMap)
+		{
+			MapCacheTried = true;
+			ReadMapCache();
+		}
+	}
+
+	int32_t Quantize(float value, float scale)
+	{
+		return static_cast<int32_t>(std::lround(static_cast<double>(value) * static_cast<double>(scale)));
+	}
+
+	void BuildBakeEdges(const mg::Geometry& g)
+	{
+		BakeEdges.clear();
+		BakeEdgeIndex = 0;
+		BakeSkippedEdges = 0;
+		const size_t reserve_edges = (std::min)(g.triangles.size() / 2 + 16, static_cast<size_t>(200000));
+		BakeEdges.reserve(reserve_edges);
+		std::unordered_set<BakeKey, BakeKeyHash> seen;
+		seen.reserve(reserve_edges);
+
+		for (const mg::Triangle& t : g.triangles)
+		{
+			if (!(t.flags & (mg::Solid | mg::PlayerClip)) || (t.flags & mg::Approximation))
+				continue;
+			if (t.a >= g.vertices.size() || t.b >= g.vertices.size() || t.c >= g.vertices.size())
+				continue;
+
+			Vector3D c[3] = { Vector3D(g.vertices[t.a].x, g.vertices[t.a].y, g.vertices[t.a].z),
+				Vector3D(g.vertices[t.b].x, g.vertices[t.b].y, g.vertices[t.b].z),
+				Vector3D(g.vertices[t.c].x, g.vertices[t.c].y, g.vertices[t.c].z) };
+			Vector3D n = Cross(Sub(c[1], c[0]), Sub(c[2], c[0]));
+			const float size = Length(n);
+			if (!(size > 1e-6f) || !std::isfinite(size))
+				continue;
+			n = Vector3D(n.x / size, n.y / size, n.z / size);
+			if (std::fabs(n.z) > 0.001f)
+				continue;
+			const float flat = std::hypot(n.x, n.y);
+			if (!(flat > 0.5f))
+				continue;
+			n = Vector3D(n.x / flat, n.y / flat, 0.f);
+
+			for (int i = 0; i < 3; ++i)
+			{
+				Vector3D a = c[i], b = c[(i + 1) % 3], third = c[(i + 2) % 3];
+				if (std::fabs(a.z - b.z) > 0.02f)
+					continue;
+				if (!(third.z > a.z + 0.05f || third.z < a.z - 0.05f))
+					continue;
+				const bool top = third.z < a.z - 0.05f;
+				Vector3D dir = Sub(b, a);
+				dir.z = 0.f;
+				const float len = Length(dir);
+				if (len < PIECE)
+					continue;
+				dir = Vector3D(dir.x / len, dir.y / len, 0.f);
+
+				if (b.x < a.x - 1e-4f || (std::fabs(b.x - a.x) <= 1e-4f && (b.y < a.y - 1e-4f || (std::fabs(b.y - a.y) <= 1e-4f && b.z < a.z))))
+				{
+					std::swap(a, b);
+					dir = Vector3D(-dir.x, -dir.y, 0.f);
+				}
+
+				BakeKey key{ { Quantize(a.x, 100.f), Quantize(a.y, 100.f), Quantize(a.z, 100.f), Quantize(b.x, 100.f), Quantize(b.y, 100.f),
+					Quantize(b.z, 100.f), Quantize(n.x, 1000.f), Quantize(n.y, 1000.f) } };
+				if (!seen.insert(key).second)
+					continue;
+
+				BakeEdge edge;
+				edge.LipData.A = a;
+				edge.LipData.B = b;
+				edge.LipData.Dir = dir;
+				edge.LipData.Normal = n;
+				edge.LipData.Face = static_cast<double>(n.x) * a.x + static_cast<double>(n.y) * a.y;
+				edge.LipData.Lean = 0.f;
+				edge.LipData.Top = top;
+				edge.LipData.Length = len;
+				edge.LipData.Pieces = std::clamp(static_cast<int>(std::ceil(len / PIECE)), 1, 512);
+				edge.Stand.assign(edge.LipData.Pieces, Untested);
+				edge.Duck.assign(edge.LipData.Pieces, Untested);
+				BakeEdges.push_back(std::move(edge));
+			}
+		}
+	}
+
+	bool ProbeBakeLip(const Lip& lip, const LegSurf::World& w)
+	{
+		const float top = STAND_TOP;
+		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, top);
+		const float at = std::clamp(lip.Length * 0.5f, 0.5f, (std::max)(lip.Length - 0.5f, 0.5f));
+		const float line_z = lip.A.z;
+		const float z = lip.Top ? line_z - top - 0.05f : line_z + 0.05f;
+		Vector3D from = Beside(lip, at, 0.25f);
+		Vector3D to = Beside(lip, at, -0.25f);
+		from.z = to.z = z;
+		CGameTrace trace{};
+		if (!LegSurf::TraceHull(w, from, to, mins, maxs, trace))
+			return false;
+		if (StartSolid(trace) || !(trace.Fraction < 1.f))
+			return false;
+		const float gap = 0.25f - 0.5f * trace.Fraction;
+		return gap - 0.03125f > 0.0025f && gap < 0.2f;
+	}
+
+	bool OrientBakeLip(Lip& lip, const LegSurf::World& w)
+	{
+		if (ProbeBakeLip(lip, w))
+			return true;
+		lip.Normal = Vector3D(-lip.Normal.x, -lip.Normal.y, 0.f);
+		lip.Face = static_cast<double>(lip.Normal.x) * lip.A.x + static_cast<double>(lip.Normal.y) * lip.A.y;
+		return ProbeBakeLip(lip, w);
+	}
+
+	void EmitBakeEdgeLines(const BakeEdge& edge)
+	{
+		const auto kindAt = [&](int piece) -> uint8_t
+			{
+				if (edge.Stand[piece] == Carries)
+					return 1;
+				if (edge.Duck[piece] == Carries)
+					return 2;
+				return 0;
+			};
+		for (int piece = 0; piece < edge.LipData.Pieces;)
+		{
+			const uint8_t what = kindAt(piece);
+			const int first = piece;
+			while (piece < edge.LipData.Pieces && kindAt(piece) == what)
+				++piece;
+			if (!what)
+				continue;
+			Line line;
+			const float fromAt = (std::min)(static_cast<float>(first) * PIECE, edge.LipData.Length);
+			const float toAt = (std::min)(static_cast<float>(piece) * PIECE, edge.LipData.Length);
+			line.From = Add(Add(edge.LipData.A, edge.LipData.Dir, fromAt), edge.LipData.Normal, PIXMAP_OFFSET);
+			line.To = Add(Add(edge.LipData.A, edge.LipData.Dir, toAt), edge.LipData.Normal, PIXMAP_OFFSET);
+			line.Ducked = what == 2;
+			BakeLines.push_back(line);
+		}
+	}
+
+	void FinishBake()
+	{
+		const ULONGLONG elapsed = GetTickCount64() - BakeStartedAt;
+		const size_t edges = BakeEdges.size();
+		const int pieces = BakePiecesDoneAtomic.load();
+		const size_t lines = BakeLines.size();
+		AcquireSRWLockExclusive(&LinesLock);
+		MapDrawn.swap(BakeLines);
+		ReleaseSRWLockExclusive(&LinesLock);
+		BakeLines.clear();
+		MapLoaded = true;
+		MapCacheTried = true;
+		MapLoadedAtomic.store(true);
+		MapLineCountAtomic.store(static_cast<int>(lines));
+		WriteMapCache(MapDrawn);
+		BakeActive = false;
+		BakeWaiting = false;
+		BakeWaitingAtomic.store(false);
+		BakeEdges.clear();
+		BakeEdgeIndex = 0;
+		BakeRunningAtomic.store(false);
+		BakeEdgesDoneAtomic.store(static_cast<int>(edges));
+		BakeEdgesTotalAtomic.store(static_cast<int>(edges));
+		MESSAGE_INFO("[pixelsurf] bake done: %zu edges (%d skipped), %d pieces, %zu lines in %llu ms", edges, BakeSkippedEdges, pieces, lines,
+			static_cast<unsigned long long>(elapsed));
+	}
+
+	void StartBakeNow()
+	{
+		const double began = Milliseconds();
+		BuildBakeEdges(*MapPrepared->geometry);
+		BakeLines.clear();
+		BakeEdgeIndex = 0;
+		BakeActive = true;
+		BakeWaiting = false;
+		BakeWaitingAtomic.store(false);
+		BakeStartedAt = GetTickCount64();
+		BakeLogAt = 0;
+		BakeRunningAtomic.store(true);
+		BakeEdgesTotalAtomic.store(static_cast<int>(BakeEdges.size()));
+		BakeEdgesDoneAtomic.store(0);
+		BakePiecesDoneAtomic.store(0);
+		MESSAGE_INFO("[pixelsurf] bake started: %s geometry %zu tris -> %zu edges (%.2f ms)", MapStem.c_str(), MapPrepared->geometry->triangles.size(),
+			BakeEdges.size(), Milliseconds() - began);
+		if (BakeEdges.empty())
+			FinishBake();
+	}
+
+	void TickBakeInternal()
+	{
+		if (!PixelWanted())
+		{
+			if (BakeActive || BakeWaiting)
+				AbortBake("pixel surf lines off");
+			BakeRequested.store(false);
+			return;
+		}
+		EnsureMapCacheInternal();
+		if (BakeRequested.exchange(false))
+		{
+			if (BakeActive || BakeWaiting)
+			{
+				MESSAGE_INFO("[pixelsurf] bake already running");
+			}
+			else
+			{
+				BakeWaiting = true;
+				BakeWaitingAtomic.store(true);
+				BakeRunningAtomic.store(true);
+				MESSAGE_INFO("[pixelsurf] bake requested for %s", MapStem.empty() ? "current map" : MapStem.c_str());
+			}
+		}
+		if (BakeWaiting)
+		{
+			if (!MapPrepared || !MapPrepared->geometry)
+			{
+				static ULONGLONG lastWaitLog = 0;
+				const ULONGLONG now = GetTickCount64();
+				if (now - lastWaitLog > 3000)
+				{
+					lastWaitLog = now;
+					const auto snapshot = mg::ResourceSnapshotNow();
+					if (snapshot && snapshot->status == mg::RuntimeStatus::Ready)
+					{
+						MESSAGE_INFO("[pixelsurf] bake waiting for map geometry (ready, no world geometry)");
+					}
+					else
+					{
+						MESSAGE_INFO("[pixelsurf] bake waiting for map geometry (status %d: %s)", snapshot ? static_cast<int>(snapshot->status) : -1,
+							snapshot ? snapshot->message.c_str() : "no snapshot");
+					}
+				}
+				return;
+			}
+			StartBakeNow();
+			if (!BakeActive)
+				return;
+		}
+		if (!BakeActive)
+			return;
+
+		C_CSPlayerPawn* pawn = Globals::LocalPlayerPawn;
+		if (!pawn || !pawn->IsEntityAlive())
+			return;
+		const uintptr_t pawnBits = reinterpret_cast<uintptr_t>(pawn);
+		const uintptr_t services = TrickCore::Read<uintptr_t>(pawnBits, TrickCore::Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
+		if (!services)
+			return;
+		LegSurf::World w;
+		if (!LegSurf::BuildWorld(pawnBits, services, w))
+			return;
+		w.Times = LegSurf::GameTimes{};
+		w.AccelMult = 1.f;
+
+		const double until = Milliseconds() + BAKE_SLICE_MS;
+		while (BakeEdgeIndex < BakeEdges.size())
+		{
+			BakeEdge& edge = BakeEdges[BakeEdgeIndex];
+			if (!edge.Oriented)
+			{
+				if (!OrientBakeLip(edge.LipData, w))
+				{
+					++BakeSkippedEdges;
+					++BakeEdgeIndex;
+					BakeEdgesDoneAtomic.store(static_cast<int>(BakeEdgeIndex));
+					continue;
+				}
+				edge.Oriented = true;
+			}
+
+			bool complete = true;
+			while (edge.NextPiece < edge.LipData.Pieces)
+			{
+				if (Milliseconds() >= until)
+				{
+					complete = false;
+					break;
+				}
+				const int piece = edge.NextPiece;
+				if (edge.Stand[piece] == Untested)
+				{
+					const uint8_t result = TryPixelPiece(edge.LipData, piece, false, w, Milliseconds() + BAKE_PIECE_MS, true);
+					if (result == Untested)
+					{
+						complete = false;
+						break;
+					}
+					edge.Stand[piece] = result;
+					BakePiecesDoneAtomic.fetch_add(1);
+					if (result == Carries)
+					{
+						edge.Duck[piece] = Carries;
+						++edge.NextPiece;
+						continue;
+					}
+				}
+				if (edge.Duck[piece] == Untested)
+				{
+					const uint8_t result = TryPixelPiece(edge.LipData, piece, true, w, Milliseconds() + BAKE_PIECE_MS, true);
+					if (result == Untested)
+					{
+						complete = false;
+						break;
+					}
+					edge.Duck[piece] = result;
+					BakePiecesDoneAtomic.fetch_add(1);
+				}
+				++edge.NextPiece;
+			}
+			if (!complete)
+				break;
+			EmitBakeEdgeLines(edge);
+			++BakeEdgeIndex;
+			BakeEdgesDoneAtomic.store(static_cast<int>(BakeEdgeIndex));
+		}
+
+		const ULONGLONG now = GetTickCount64();
+		if (now - BakeLogAt > 1000)
+		{
+			BakeLogAt = now;
+			MESSAGE_INFO("[pixelsurf] bake: %zu / %zu edges, %d pieces, %zu lines, %.1f s", BakeEdgeIndex, BakeEdges.size(), BakePiecesDoneAtomic.load(),
+				BakeLines.size(), static_cast<double>(now - BakeStartedAt) / 1000.0);
+		}
+		if (BakeEdgeIndex >= BakeEdges.size())
+			FinishBake();
+	}
+
+	void DrawPixelLineStyled(const Line& line, bool simple)
+	{
+		const Colors color = simple ? Colors(255, 255, 255, 255) : line.Ducked ? Colors(90, 170, 255, 255) : Colors(91, 214, 128, 255);
+		const Vector3D delta = Sub(line.To, line.From);
+		const float length = Length(delta);
+		if (length < 0.1f)
+			return;
+		const int pieces = std::clamp(static_cast<int>(length / 16.f) + 1, 1, 64);
+		for (int i = 0; i < pieces; ++i)
+		{
+			const Vector3D a = Add(line.From, delta, static_cast<float>(i) / static_cast<float>(pieces));
+			const Vector3D b = Add(line.From, delta, static_cast<float>(i + 1) / static_cast<float>(pieces));
+			if (simple)
+				DrawPlainLine(a, b, color, 1.5f);
+			else
+				DrawWorldLine(a, b, color, 3.f);
+		}
+	}
 }
 
 namespace HeadLips
@@ -1319,6 +1962,8 @@ namespace HeadLips
 	{
 		if (!Finite(origin))
 			return;
+		if (PixelWanted())
+			EnsureMapCacheInternal();
 
 		if (onGround || !HaveGround)
 		{
@@ -1371,11 +2016,14 @@ namespace HeadLips
 			LinesTime = now;
 		if (PixelWanted())
 		{
-			TestPixels(origin);
-			if (PixelBuilding.Active || PixelDirty || now - PixelLinesTime > 100)
+			if (!(Variables::Misc::PixelSurfMap && MapLoaded))
 			{
-				if (BuildPixelLines(origin, top < 63.f))
-					PixelLinesTime = now;
+				TestPixels(origin);
+				if (PixelBuilding.Active || PixelDirty || now - PixelLinesTime > 100)
+				{
+					if (BuildPixelLines(origin, top < 63.f))
+						PixelLinesTime = now;
+				}
 			}
 		}
 		const double done = Milliseconds();
@@ -1579,30 +2227,41 @@ namespace HeadLips
 	{
 		if (!Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfLines)
 			return;
+		const bool simple = Variables::Misc::PixelSurfSimple;
+		if (Variables::Misc::PixelSurfMap && MapLoaded)
+		{
+			AcquireSRWLockShared(&LinesLock);
+			for (const Line& line : MapDrawn)
+				DrawPixelLineStyled(line, simple);
+			ReleaseSRWLockShared(&LinesLock);
+			return;
+		}
 		std::vector<Line> lines;
 		AcquireSRWLockShared(&LinesLock);
 		lines = PixelDrawn;
 		ReleaseSRWLockShared(&LinesLock);
-
-		const bool simple = Variables::Misc::PixelSurfSimple;
 		for (const Line& line : lines)
-		{
-			const Colors color = simple ? Colors(255, 255, 255, 255) : line.Ducked ? Colors(90, 170, 255, 255) : Colors(91, 214, 128, 255);
-			const Vector3D delta = Sub(line.To, line.From);
-			const float length = Length(delta);
-			if (length < 0.1f)
-				continue;
+			DrawPixelLineStyled(line, simple);
+	}
 
-			const int pieces = std::clamp(static_cast<int>(length / 16.f) + 1, 1, 64);
-			for (int i = 0; i < pieces; ++i)
-			{
-				const Vector3D a = Add(line.From, delta, static_cast<float>(i) / static_cast<float>(pieces));
-				const Vector3D b = Add(line.From, delta, static_cast<float>(i + 1) / static_cast<float>(pieces));
-				if (simple)
-					DrawPlainLine(a, b, color, 1.5f);
-				else
-					DrawWorldLine(a, b, color, 3.f);
-			}
-		}
+	bool PixelMapActive()
+	{
+		return Variables::Misc::PixelSurfMap && MapLoaded && PixelWanted();
+	}
+
+	void EnsureMapCache() { EnsureMapCacheInternal(); }
+	void TickBake() { TickBakeInternal(); }
+	void RequestPixelBake() { BakeRequested.store(true); }
+
+	PixelMapStatus GetPixelMapStatus()
+	{
+		PixelMapStatus status;
+		status.Loaded = MapLoadedAtomic.load();
+		status.Baking = BakeRunningAtomic.load();
+		status.Waiting = BakeWaitingAtomic.load();
+		status.EdgesDone = BakeEdgesDoneAtomic.load();
+		status.EdgesTotal = BakeEdgesTotalAtomic.load();
+		status.Lines = MapLineCountAtomic.load();
+		return status;
 	}
 }

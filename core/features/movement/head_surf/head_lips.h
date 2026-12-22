@@ -101,6 +101,22 @@ namespace HeadLips
 
 	// pixel surf lines: the edges the leg surf holds at the feet (same wall scan, own test / budget / style)
 	void DrawPixel();
+
+	// precomputed full-map pixel surf lines (cache C:\botox-cs2\maps\<map>.pxlines)
+	struct PixelMapStatus
+	{
+		bool Loaded = false;
+		bool Baking = false;
+		bool Waiting = false;
+		int EdgesDone = 0;
+		int EdgesTotal = 0;
+		int Lines = 0;
+	};
+	void RequestPixelBake();
+	PixelMapStatus GetPixelMapStatus();
+	bool PixelMapActive();      // cache loaded for the current map and map lines enabled
+	void EnsureMapCache();      // call on the game thread (loads / invalidates the cache for the current geometry)
+	void TickBake();            // call on the game thread (e.g. Movement::Paint): advances an in-progress bake
 }
 
 namespace head_continuation

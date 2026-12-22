@@ -1,5 +1,6 @@
 #include "feature_api.h"
 #include "f_move_compat.h"
+#include "../head_surf/head_lips.h"
 
 #include "../../../menu/menu_deps.h"
 #include "../../practice/practice.h"
@@ -116,6 +117,7 @@ void f_move::on_create_move( CUserCmd* cmd )
 	/* recorder live replay: binds read in here come from a playing route, and are noted while recording */
 	n_practice::rec_feat_scope_t feat_scope;
 	MoveVars::Sync( );
+	HeadLips::TickBake( );
 	Movement::Run( cmd );
 	Movement::RunPost( cmd );
 	Movement::RunLast( cmd );

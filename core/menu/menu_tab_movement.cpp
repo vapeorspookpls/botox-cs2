@@ -1,5 +1,6 @@
 #include "menu_internal.h"
 #include "particle_shapes.h"
+#include "../features/movement/head_surf/head_lips.h"
 
 void n_menu::impl_t::tab_movement( )
 {
@@ -379,6 +380,19 @@ void n_menu::impl_t::tab_movement( )
 							ImGui::Checkbox( "simple visuals##mvpssimple", &GET_VARIABLE( g_variables.m_mv_pixel_surf_simple, bool ) );
 							ImGui::SliderInt( "render distance##mvpsdist", &GET_VARIABLE( g_variables.m_mv_pixel_surf_distance, int ), 100, 2000, "%d u",
 							                  ImGuiSliderFlags_AlwaysClamp );
+							ImGui::Checkbox( "map lines##mvpsmap", &GET_VARIABLE( g_variables.m_mv_pixel_surf_map, bool ) );
+							if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_map, bool ) ) {
+								if ( ImGui::Button( "bake map lines##mvpsbake", ImVec2( 160.f, 0.f ) ) )
+									HeadLips::RequestPixelBake();
+								const auto map = HeadLips::GetPixelMapStatus();
+								ImGui::SameLine();
+								if ( map.Baking )
+									ImGui::Text( map.Waiting ? "bake: waiting map..." : "bake: %d / %d edges", map.EdgesDone, map.EdgesTotal );
+								else if ( map.Loaded )
+									ImGui::Text( "map cache: %d lines", map.Lines );
+								else
+									ImGui::Text( "no map cache" );
+							}
 						}
 						detection_sound_combo( "detection sound##pssound", GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
