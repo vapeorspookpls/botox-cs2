@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include "../../../cache/cache.h"
 #include "../../world/map_geo/resource_runtime.h"
 #include "../../world/map_geo/geometry_view.h"
 
@@ -1259,7 +1260,7 @@ namespace
 
 	constexpr double BAKE_SLICE_MS = 3.0;
 	constexpr double BAKE_PIECE_MS = 20.0;
-	constexpr uint32_t PIXMAP_VERSION = 3; // v3: outward hit normal check fixed
+	constexpr uint32_t PIXMAP_VERSION = 4; // v4: playable-area filter from map entities
 	constexpr uint32_t PIXMAP_MAX_LINES = 2000000;
 	constexpr float PIXMAP_OFFSET = 0.3f;
 
@@ -1315,6 +1316,199 @@ namespace
 	std::atomic<int> BakePiecesDoneAtomic{ 0 };
 	std::atomic<bool> MapLoadedAtomic{ false };
 	std::atomic<int> MapLineCountAtomic{ 0 };
+
+	// ---- playable-area filter (bake) ----
+	// Map entities give the playable volumes: C_CSMinimapBoundary / CBombTarget bounds and the
+	// team select / intro spawn positions as anchors. Collision geometry outside them (out-of-map
+	// buildings, skybox, far props) is dropped before the fall recipes are tried.
+
+	struct PlayRegion
+	{
+		float minx = 0.f, miny = 0.f, minz = 0.f, maxx = 0.f, maxy = 0.f, maxz = 0.f;
+	};
+	std::vector<PlayRegion> PlayRegions;
+	std::vector<Vector3D> PlayAnchors;
+	bool PlayFilterActive = false;
+	int PlayMinimapCount = 0, PlayBombCount = 0, PlayAnchorEntityCount = 0, PlayRegionCount = 0;
+	size_t BakeCandidateEdges = 0, BakeOutsidePlayable = 0;
+
+	bool ReadPlayBox(C_BaseEntity* entity, PlayRegion& out)
+	{
+		if (!entity)
+			return false;
+		CGameSceneNode* node = entity->GetSceneNode();
+		if (!node)
+			return false;
+		const Vector3D origin = node->GetAbsOrigin();
+		Vector3D mins(0.f, 0.f, 0.f), maxs(0.f, 0.f, 0.f);
+		if (CCollisionProperty* col = entity->GetCollisionProperty())
+		{
+			mins = col->GetMins();
+			maxs = col->GetMaxs();
+		}
+		if (!Finite(origin) || !Finite(mins) || !Finite(maxs))
+			return false;
+		const float ax = (std::min)(mins.x, maxs.x), ay = (std::min)(mins.y, maxs.y), az = (std::min)(mins.z, maxs.z);
+		const float bx = (std::max)(mins.x, maxs.x), by = (std::max)(mins.y, maxs.y), bz = (std::max)(mins.z, maxs.z);
+		out.minx = origin.x + ax;
+		out.miny = origin.y + ay;
+		out.minz = origin.z + az;
+		out.maxx = origin.x + bx;
+		out.maxy = origin.y + by;
+		out.maxz = origin.z + bz;
+		return true;
+	}
+
+	bool PlayBoxBig(const PlayRegion& b)
+	{
+		return b.maxx - b.minx > 2.f || b.maxy - b.miny > 2.f || b.maxz - b.minz > 2.f;
+	}
+
+	void AddPlayRegion(const PlayRegion& box, float margin)
+	{
+		PlayRegions.push_back({ box.minx - margin, box.miny - margin, box.minz - margin, box.maxx + margin, box.maxy + margin, box.maxz + margin });
+		++PlayRegionCount;
+	}
+
+	// generous margin: walls/props at the edge of a playable volume are still kept, far out-of-map geometry is not
+	constexpr float PLAY_VOLUME_MARGIN = 256.f;
+	constexpr float PLAY_ANCHOR_RADIUS = 384.f;
+
+	bool ClassIs(const char* name, const char* want)
+	{
+		return name && std::strcmp(name, want) == 0;
+	}
+
+	bool ClassHas(const char* name, const char* part)
+	{
+		if (!name)
+			return false;
+		const size_t n = std::strlen(part);
+		if (!n)
+			return false;
+		for (const char* p = name; *p; ++p)
+		{
+			size_t i = 0;
+			while (i < n && p[i] == part[i])
+				++i;
+			if (i == n)
+				return true;
+		}
+		return false;
+	}
+
+	void CollectPlayableFilter()
+	{
+		PlayRegions.clear();
+		PlayAnchors.clear();
+		PlayFilterActive = false;
+		PlayMinimapCount = PlayBombCount = PlayAnchorEntityCount = PlayRegionCount = 0;
+
+		const auto entities = Cache::GetEntitiesFromCache();
+		for (const Cache::Entities& entry : entities)
+		{
+			C_BaseEntity* entity = entry.pBaseEntity;
+			if (!entity)
+				continue;
+			const char* cls = entry.ClassName;
+			const bool minimap = ClassIs(cls, "C_CSMinimapBoundary");
+			const bool bomb = ClassIs(cls, "CBombTarget");
+			const bool anchor = ClassHas(cls, "TeamSelect") || ClassHas(cls, "TeamIntro") || ClassHas(cls, "WingmanIntro") || ClassHas(cls, "PlayerStart") ||
+				ClassHas(cls, "InfoPlayer") || ClassHas(cls, "Hostage");
+			if (!minimap && !bomb && !anchor)
+				continue;
+
+			PlayRegion box;
+			if (!ReadPlayBox(entity, box))
+				continue;
+			if (minimap)
+			{
+				++PlayMinimapCount;
+				if (PlayBoxBig(box))
+					AddPlayRegion(box, PLAY_VOLUME_MARGIN);
+				else
+					PlayAnchors.push_back(Vector3D((box.minx + box.maxx) * 0.5f, (box.miny + box.maxy) * 0.5f, (box.minz + box.maxz) * 0.5f));
+			}
+			else if (bomb)
+			{
+				++PlayBombCount;
+				if (PlayBoxBig(box))
+					AddPlayRegion(box, PLAY_VOLUME_MARGIN);
+				else
+					PlayAnchors.push_back(Vector3D((box.minx + box.maxx) * 0.5f, (box.miny + box.maxy) * 0.5f, (box.minz + box.maxz) * 0.5f));
+			}
+			else
+			{
+				++PlayAnchorEntityCount;
+				CGameSceneNode* node = entity->GetSceneNode();
+				if (node)
+				{
+					const Vector3D o = node->GetAbsOrigin();
+					if (Finite(o))
+						PlayAnchors.push_back(o);
+				}
+			}
+		}
+
+		// fallback when a map has no usable minimap/bomb volumes: bounds around the spawn anchors
+		if (PlayRegions.empty() && !PlayAnchors.empty())
+		{
+			PlayRegion b{ FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			for (const Vector3D& p : PlayAnchors)
+			{
+				b.minx = (std::min)(b.minx, p.x);
+				b.miny = (std::min)(b.miny, p.y);
+				b.minz = (std::min)(b.minz, p.z);
+				b.maxx = (std::max)(b.maxx, p.x);
+				b.maxy = (std::max)(b.maxy, p.y);
+				b.maxz = (std::max)(b.maxz, p.z);
+			}
+			AddPlayRegion(b, 1200.f);
+		}
+		PlayFilterActive = !PlayRegions.empty() || !PlayAnchors.empty();
+
+		if (PlayFilterActive)
+		{
+			PlayRegion b{ FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			for (const PlayRegion& r : PlayRegions)
+			{
+				b.minx = (std::min)(b.minx, r.minx);
+				b.miny = (std::min)(b.miny, r.miny);
+				b.minz = (std::min)(b.minz, r.minz);
+				b.maxx = (std::max)(b.maxx, r.maxx);
+				b.maxy = (std::max)(b.maxy, r.maxy);
+				b.maxz = (std::max)(b.maxz, r.maxz);
+			}
+			for (const Vector3D& p : PlayAnchors)
+			{
+				b.minx = (std::min)(b.minx, p.x - PLAY_ANCHOR_RADIUS);
+				b.miny = (std::min)(b.miny, p.y - PLAY_ANCHOR_RADIUS);
+				b.minz = (std::min)(b.minz, p.z - PLAY_ANCHOR_RADIUS);
+				b.maxx = (std::max)(b.maxx, p.x + PLAY_ANCHOR_RADIUS);
+				b.maxy = (std::max)(b.maxy, p.y + PLAY_ANCHOR_RADIUS);
+				b.maxz = (std::max)(b.maxz, p.z + PLAY_ANCHOR_RADIUS);
+			}
+			MESSAGE_INFO("[pixelsurf] playable filter: minimap %d, bomb %d, anchors %d -> %d regions / %zu anchors; bounds x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f",
+				PlayMinimapCount, PlayBombCount, PlayAnchorEntityCount, PlayRegionCount, PlayAnchors.size(), b.minx, b.maxx, b.miny, b.maxy, b.minz, b.maxz);
+		}
+		else
+		{
+			MESSAGE_INFO("[pixelsurf] playable filter unavailable (no map entity anchors) - no filter");
+		}
+	}
+
+	bool PointPlayable(const Vector3D& p)
+	{
+		if (!PlayFilterActive)
+			return true;
+		for (const PlayRegion& r : PlayRegions)
+			if (p.x >= r.minx && p.x <= r.maxx && p.y >= r.miny && p.y <= r.maxy && p.z >= r.minz && p.z <= r.maxz)
+				return true;
+		for (const Vector3D& a : PlayAnchors)
+			if (std::fabs(p.x - a.x) <= PLAY_ANCHOR_RADIUS && std::fabs(p.y - a.y) <= PLAY_ANCHOR_RADIUS && std::fabs(p.z - a.z) <= PLAY_ANCHOR_RADIUS)
+				return true;
+		return false;
+	}
 
 	void ClearMapLines()
 	{
@@ -1555,6 +1749,8 @@ namespace
 		BakeEdges.clear();
 		BakeEdgeIndex = 0;
 		BakeSkippedEdges = 0;
+		BakeCandidateEdges = 0;
+		BakeOutsidePlayable = 0;
 		const size_t reserve_edges = (std::min)(g.triangles.size() / 2 + 16, static_cast<size_t>(200000));
 		BakeEdges.reserve(reserve_edges);
 		std::unordered_set<BakeKey, BakeKeyHash> seen;
@@ -1601,6 +1797,13 @@ namespace
 				{
 					std::swap(a, b);
 					dir = Vector3D(-dir.x, -dir.y, 0.f);
+				}
+
+				++BakeCandidateEdges;
+				if (PlayFilterActive && !PointPlayable(Add(a, dir, len * 0.5f)))
+				{
+					++BakeOutsidePlayable;
+					continue;
 				}
 
 				BakeKey key{ { Quantize(a.x, 100.f), Quantize(a.y, 100.f), Quantize(a.z, 100.f), Quantize(b.x, 100.f), Quantize(b.y, 100.f),
@@ -1661,6 +1864,14 @@ namespace
 	{
 		const auto kindAt = [&](int piece) -> uint8_t
 			{
+				if (edge.Stand[piece] != Carries && edge.Duck[piece] != Carries)
+					return 0;
+				if (PlayFilterActive)
+				{
+					const float at = (std::min)((static_cast<float>(piece) + 0.5f) * PIECE, edge.LipData.Length);
+					if (!PointPlayable(Add(edge.LipData.A, edge.LipData.Dir, at)))
+						return 0;
+				}
 				if (edge.Stand[piece] == Carries)
 					return 1;
 				if (edge.Duck[piece] == Carries)
@@ -1715,6 +1926,7 @@ namespace
 	void StartBakeNow()
 	{
 		const double began = Milliseconds();
+		CollectPlayableFilter();
 		BuildBakeEdges(*MapPrepared->geometry);
 		BakeLines.clear();
 		BakeEdgeIndex = 0;
@@ -1727,8 +1939,8 @@ namespace
 		BakeEdgesTotalAtomic.store(static_cast<int>(BakeEdges.size()));
 		BakeEdgesDoneAtomic.store(0);
 		BakePiecesDoneAtomic.store(0);
-		MESSAGE_INFO("[pixelsurf] bake started: %s geometry %zu tris -> %zu edges (%.2f ms)", MapStem.c_str(), MapPrepared->geometry->triangles.size(),
-			BakeEdges.size(), Milliseconds() - began);
+		MESSAGE_INFO("[pixelsurf] bake started: %s geometry %zu tris -> %zu edges (%zu candidates, %zu outside playable) (%.2f ms)",
+			MapStem.c_str(), MapPrepared->geometry->triangles.size(), BakeEdges.size(), BakeCandidateEdges, BakeOutsidePlayable, Milliseconds() - began);
 		if (BakeEdges.empty())
 			FinishBake();
 	}
